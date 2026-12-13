@@ -163,6 +163,18 @@ Copy [`.env.example`](.env.example) to `.env` (never commit `.env` to Git):
 | `ALLOWED_WORKSPACES` | No | `DEFAULT_WORKSPACE` | Comma-separated project folders shown first in the workspace dropdown. |
 | `AGY_GODEBUG` | No | `netdns=cgo` | Forces libc DNS (IPv4 preference). Fixes Google `403 Forbidden` over IPv6 on cloud VPS hosts (OVH, Hetzner, etc.). |
 | `PORT` | No | `8190` | Local TCP port for Granian ASGI server. |
+| `MAX_UPLOAD_MB` | No | `95` | Max size per uploaded image/video in MB (kept ≤ 95 MB for Cloudflare Free's 100 MB request limit). |
+| `TMP_UPLOAD_TTL_MINUTES` | No | `60` | Safety TTL (minutes) to sweep abandoned temp uploads (normal runs delete files immediately after `agy` finishes). |
+
+---
+
+## Multi-File Image & Video Inspection
+
+AGYBot supports uploading **up to 20 images and videos per message** (JPG, PNG, WEBP, GIF, HEIC, MP4, WEBM, MOV, MKV) via file picker, drag-and-drop, or clipboard paste (`Ctrl+V`):
+
+1. **Real-Time Upload Progress:** Uses `XMLHttpRequest` upload events to show per-file `0–100%` progress bars, uploaded MB / total MB, overall batch progress, and instant cancel (`✕`).
+2. **Streaming Temp Storage:** FastAPI streams files in `1 MB` chunks to `data/tmp_uploads/<id>/` (near-zero RAM overhead even on large videos) and grants `agy` access via `--add-dir`.
+3. **Guaranteed Post-Evaluation Cleanup:** The instant `agy` finishes evaluating (completed, stopped, or errored), AGYBot deletes the temporary files from disk, updates the chat badge to `cleaned ✓`, and runs a 60-minute orphan TTL sweeper on startup and periodically.
 
 ---
 
