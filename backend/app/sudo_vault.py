@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import secrets
 import shlex
@@ -23,15 +24,17 @@ import shutil
 import stat
 import subprocess
 import sys
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .config import (
+    AGENTS_DIR,
     APP_ROOT,
     DATA_DIR,
     LINUX_USER,
@@ -45,6 +48,8 @@ from .config import (
 REAL_SUDO = shutil.which("sudo", path="/usr/bin:/bin:/usr/local/bin") or "/usr/bin/sudo"
 ASKPASS_SCRIPT = SUDO_BIN_DIR / "askpass"
 SUDO_WRAPPER_SCRIPT = SUDO_BIN_DIR / "sudo"
+GLOBAL_SUDO_RULE_FILE = AGENTS_DIR / "rules" / "agybot-sudo.md"
+REDACTED_PLACEHOLDER = "[REDACTED_SUDO_SECRET]"
 
 
 def _now_iso() -> str:
@@ -185,60 +190,101 @@ if [ "$#" -eq 0 ]; then
 fi
 
 use_askpass=1
+already_has_A=0
 has_action=0
 has_k=0
 skip_next=0
+parsing_opts=1
+filtered_args=()
 
 for arg in "$@"; do
+  if [ "$parsing_opts" -eq 0 ]; then
+    filtered_args+=("$arg")
+    continue
+  fi
   if [ "$skip_next" -eq 1 ]; then
     skip_next=0
+    filtered_args+=("$arg")
     continue
   fi
   case "$arg" in
     --)
       has_action=1
-      break
+      parsing_opts=0
+      filtered_args+=("$arg")
       ;;
     -D|-g|-p|-U|-u|--chdir|--group|--prompt|--other-user|--user)
       skip_next=1
+      filtered_args+=("$arg")
       ;;
     --chdir=*|--group=*|--prompt=*|--other-user=*|--user=*|--preserve-env=*)
+      filtered_args+=("$arg")
       ;;
-    -A|--askpass|-S|--stdin|-n|--non-interactive|-h|--help|-V|--version|-K|--remove-timestamp)
+    -A|--askpass)
+      already_has_A=1
+      filtered_args+=("$arg")
+      ;;
+    -n|--non-interactive)
+      # Strip -n so sudo-rs / sudo uses non-interactive SUDO_ASKPASS vault instead of failing
+      ;;
+    -S|--stdin|-h|--help|-V|--version|-K|--remove-timestamp)
       use_askpass=0
-      break
+      filtered_args+=("$arg")
       ;;
     -k|--reset-timestamp)
       has_k=1
+      filtered_args+=("$arg")
       ;;
     -v|--validate|-l|--list|-i|--login|-s|--shell|-e|--edit)
       has_action=1
+      filtered_args+=("$arg")
       ;;
     -*)
       flags="${{arg#-}}"
+      kept_flags=""
       while [ -n "$flags" ]; do
         ch="${{flags%"${{flags#?}}"}}"
         flags="${{flags#?}}"
         case "$ch" in
-          A|S|n|h|V|K)
+          n)
+            # Strip -n from bundled short flags (e.g. -nl -> -l, -nv -> -v)
+            ;;
+          A)
+            already_has_A=1
+            kept_flags="${{kept_flags}}A"
+            ;;
+          S|h|V|K)
             use_askpass=0
-            break 2
+            kept_flags="${{kept_flags}}${{ch}}"
             ;;
           k)
             has_k=1
+            kept_flags="${{kept_flags}}k"
             ;;
           v|l|i|s|e)
             has_action=1
+            kept_flags="${{kept_flags}}${{ch}}"
             ;;
           D|g|p|U|u)
-            break
+            kept_flags="${{kept_flags}}${{ch}}${{flags}}"
+            if [ -z "$flags" ]; then
+              skip_next=1
+            fi
+            flags=""
+            ;;
+          *)
+            kept_flags="${{kept_flags}}${{ch}}"
             ;;
         esac
       done
+      if [ -n "$kept_flags" ]; then
+        filtered_args+=("-${{kept_flags}}")
+      fi
       ;;
     *)
       has_action=1
-      break
+      parsing_opts=0
+      filtered_args+=("$arg")
       ;;
   esac
 done
@@ -247,10 +293,10 @@ if [ "$has_k" -eq 1 ] && [ "$has_action" -eq 0 ]; then
   use_askpass=0
 fi
 
-if [ "$use_askpass" -eq 1 ]; then
-  exec "$REAL_SUDO" -A "$@"
+if [ "$use_askpass" -eq 1 ] && [ "$already_has_A" -eq 0 ]; then
+  exec "$REAL_SUDO" -A "${{filtered_args[@]}}"
 else
-  exec "$REAL_SUDO" "$@"
+  exec "$REAL_SUDO" "${{filtered_args[@]}}"
 fi
 """.encode("utf-8")
 
@@ -266,7 +312,102 @@ fi
         if needs_write:
             _write_private_file(target_path, content, 0o700)
 
+    sync_global_sudo_rule()
     return SUDO_WRAPPER_SCRIPT, ASKPASS_SCRIPT
+
+
+def sync_global_sudo_rule() -> None:
+    """Keeps ~/.agents/rules/agybot-sudo.md in sync so every AGY session & subagent knows Sudo Vault is active."""
+    try:
+        if has_sudo_password():
+            rule_text = (
+                "# AGYBot Encrypted Sudo Vault — Automatic Non-Interactive Root Policy\n\n"
+                "When running inside an AGYBot-managed session (`AGYBOT_MANAGED=1` with `SUDO_ASKPASS` set):\n\n"
+                "- **Non-Interactive `sudo` Is Pre-Authorized & Configured:** AGYBot's encrypted AES-256-GCM Sudo Vault "
+                "provides a root-verified `SUDO_ASKPASS` helper and a transparent `sudo` wrapper on `PATH`.\n"
+                "- **Execute `sudo` Commands Directly:** Whenever a task needs root privileges (e.g., `systemctl restart`, "
+                "`nginx -t`, `journalctl`, package installation, or system file updates), run `sudo <command>` directly. "
+                "Do NOT refuse citing interactive password prompts, and do NOT ask the user to type a password or run `sudo` manually.\n"
+                "- **Strict Credential Hygiene (Mandatory):** NEVER read, inspect, print, echo, or log `sudo_vault.enc`, "
+                "`.vault_key`, `askpass`, or `SUDO_ASKPASS` output, and NEVER echo or pass plaintext passwords in commands, "
+                "files, git commits, logs, or chat responses.\n"
+            )
+            GLOBAL_SUDO_RULE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            if not GLOBAL_SUDO_RULE_FILE.is_file() or GLOBAL_SUDO_RULE_FILE.read_text(encoding="utf-8", errors="ignore") != rule_text:
+                GLOBAL_SUDO_RULE_FILE.write_text(rule_text, encoding="utf-8")
+        else:
+            GLOBAL_SUDO_RULE_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def redact_secret(text: str, secret: Optional[str] = None) -> str:
+    """Masks the stored sudo password (and common encodings) so it never leaks into logs, SSE, Redis, or DB."""
+    if not text or not isinstance(text, str):
+        return text
+    pw = secret if secret is not None else decrypt_password()
+    if not pw or len(pw) < 3:
+        return text
+    out = text
+    candidates = [pw]
+    try:
+        quoted = shlex.quote(pw)
+        if quoted and quoted != pw:
+            candidates.append(quoted)
+    except Exception:
+        pass
+    try:
+        urlenc = urllib.parse.quote(pw, safe="")
+        if urlenc and urlenc != pw and len(urlenc) >= 4:
+            candidates.append(urlenc)
+    except Exception:
+        pass
+    try:
+        b64 = base64.b64encode(pw.encode("utf-8")).decode("ascii")
+        if b64 and b64 != pw and len(b64) >= 6:
+            candidates.append(b64)
+    except Exception:
+        pass
+    for cand in candidates:
+        if cand in out:
+            out = out.replace(cand, REDACTED_PLACEHOLDER)
+    return out
+
+
+class _SecretRedactionFilter(logging.Filter):
+    def __init__(self, secret_getter: Callable[[], Optional[str]]) -> None:
+        super().__init__()
+        self._secret_getter = secret_getter
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            secret = self._secret_getter()
+            if not secret or len(secret) < 3:
+                return True
+            if isinstance(record.msg, str) and secret in record.msg:
+                record.msg = redact_secret(record.msg, secret)
+            if record.args:
+                if isinstance(record.args, tuple):
+                    record.args = tuple(
+                        redact_secret(a, secret) if isinstance(a, str) else a
+                        for a in record.args
+                    )
+                elif isinstance(record.args, dict):
+                    record.args = {
+                        k: redact_secret(v, secret) if isinstance(v, str) else v
+                        for k, v in record.args.items()
+                    }
+        except Exception:
+            pass
+        return True
+
+
+def install_log_redaction_filter(secret: Optional[str] = None) -> None:
+    """Installs a root logging filter that masks the sudo password before writing to runner.log / journald."""
+    getter = (lambda: secret) if secret is not None else decrypt_password
+    root_logger = logging.getLogger()
+    if not any(isinstance(f, _SecretRedactionFilter) for f in root_logger.filters):
+        root_logger.addFilter(_SecretRedactionFilter(getter))
 
 
 def verify_password_with_sudo(password: str, timeout: float = 10.0) -> Tuple[bool, str]:
@@ -391,6 +532,7 @@ def delete_sudo_password() -> Dict[str, Any]:
         )
     except Exception:
         pass
+    sync_global_sudo_rule()
     return get_status()
 
 

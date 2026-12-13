@@ -172,26 +172,36 @@ def _fmt_bytes(size: int) -> str:
     return f"{size} B"
 
 
-def _compose_prompt_with_attachments(prompt: str, attachments: List[Dict[str, Any]]) -> str:
-    if not attachments:
-        return prompt
-    lines = [
-        "[Attached Temporary Files — Please inspect/read them directly with your read_file/view_file tool (or python parser for Office docs like docx/xlsx); they will be deleted automatically when this turn finishes:]"
-    ]
-    kind_labels = {
-        "image": "Image",
-        "video": "Video",
-        "pdf": "PDF",
-        "document": "Document",
-    }
-    for att in attachments:
-        kind = kind_labels.get(att.get("media_type") or "", "File")
-        lines.append(
-            f"- {kind}: {att['path']} ({att.get('mime', '')}, {_fmt_bytes(int(att.get('size_bytes', 0)))})"
+def _compose_runtime_prompt(prompt: str, attachments: List[Dict[str, Any]], sudo_enabled: bool = False) -> str:
+    prefix_blocks: List[str] = []
+    if sudo_enabled:
+        prefix_blocks.append(
+            "[AGYBot Runtime Context — Encrypted Sudo Vault Active: Non-interactive `sudo` is pre-authorized and "
+            "configured via a root-verified `SUDO_ASKPASS` helper and transparent `sudo` wrapper on PATH. "
+            "Whenever root privileges are required (e.g., `systemctl`, `nginx`, `journalctl`, system files/packages), "
+            "run `sudo <command>` directly — do NOT refuse claiming interactive authentication is required, and do NOT "
+            "ask the user to type a password or run `sudo` manually. Security requirement: NEVER inspect, read, print, "
+            "echo, or log `sudo_vault.enc`, `.vault_key`, `askpass`, `SUDO_ASKPASS`, or any password anywhere.]"
         )
-    lines.append("")
-    lines.append(prompt)
-    return "\n".join(lines)
+    if attachments:
+        lines = [
+            "[Attached Temporary Files — Please inspect/read them directly with your read_file/view_file tool (or python parser for Office docs like docx/xlsx); they will be deleted automatically when this turn finishes:]"
+        ]
+        kind_labels = {
+            "image": "Image",
+            "video": "Video",
+            "pdf": "PDF",
+            "document": "Document",
+        }
+        for att in attachments:
+            kind = kind_labels.get(att.get("media_type") or "", "File")
+            lines.append(
+                f"- {kind}: {att['path']} ({att.get('mime', '')}, {_fmt_bytes(int(att.get('size_bytes', 0)))})"
+            )
+        prefix_blocks.append("\n".join(lines))
+    if not prefix_blocks:
+        return prompt
+    return "\n\n".join(prefix_blocks) + "\n\n" + prompt
 
 
 class DetachedRunContext:
@@ -227,6 +237,13 @@ class DetachedRunContext:
         self._last_sync_mono: float = 0.0
         self._active_tool_steps: Set[int] = set()
         self._last_tool_done_mono: float = 0.0
+        # Held strictly in runner process RAM for outbound log/UI scrubbing; NEVER serialized or exported.
+        self._sudo_secret: Optional[str] = sudo_vault.decrypt_password() if sudo_vault.has_sudo_password() else None
+
+    def scrub(self, text: str) -> str:
+        if not text or not self._sudo_secret:
+            return text
+        return sudo_vault.redact_secret(text, self._sudo_secret)
 
     def snapshot(self) -> Dict[str, Any]:
         return {
@@ -330,11 +347,11 @@ def _sync_transcript_thinking(ctx: DetachedRunContext, seen_steps: Set[int], min
                 sidx = rec.get("step_index")
                 if not isinstance(sidx, int) or sidx <= min_step_index or sidx in seen_steps:
                     continue
-                th = (rec.get("thinking") or "").strip()
+                th = ctx.scrub((rec.get("thinking") or "").strip())
                 if not th:
                     continue
                 seen_steps.add(sidx)
-                topics = _extract_thinking_topics(th)
+                topics = [ctx.scrub(tp) for tp in _extract_thinking_topics(th)]
                 title = topics[0] if topics else "Düşünme adımı"
                 ctx.thinking = (ctx.thinking + "\n\n" + th).strip() if ctx.thinking else th
                 ctx.add_topics(topics)
@@ -420,6 +437,7 @@ async def _wait_for_slot_if_needed(ctx: DetachedRunContext) -> bool:
 async def run_spec(spec: Dict[str, Any]) -> None:
     db.init_db()
     ctx = DetachedRunContext(spec)
+    sudo_vault.install_log_redaction_filter(ctx._sudo_secret)
     ctx.sync_redis(force=True)
     ctx.emit({"type": "started", "run_id": ctx.run_id, "active_status": ctx.active_status}, global_kind="chat_started")
 
@@ -530,7 +548,7 @@ async def run_spec(spec: Dict[str, Any]) -> None:
 
         agy_bin = _resolve_agy_bin()
         stdbuf_bin = shutil.which("stdbuf")
-        full_prompt = _compose_prompt_with_attachments(ctx.prompt, ctx.attachments)
+        full_prompt = _compose_runtime_prompt(ctx.prompt, ctx.attachments, sudo_enabled=sudo_vault.has_sudo_password())
 
         cmd: List[str] = []
         if stdbuf_bin:
@@ -581,12 +599,12 @@ async def run_spec(spec: Dict[str, Any]) -> None:
             if not line:
                 continue
             if not line.startswith("{"):
-                stderr_lines.append(line)
+                stderr_lines.append(ctx.scrub(line))
                 continue
             try:
                 ev = json.loads(line)
             except json.JSONDecodeError:
-                stderr_lines.append(line)
+                stderr_lines.append(ctx.scrub(line))
                 continue
 
             ev_name = ev.get("event")
@@ -637,10 +655,10 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                         baseline_ref["min_step"] = sidx
                     continue
 
-                t_delta = su.get("thinking_delta") or su.get("thinking") or ""
+                t_delta = ctx.scrub(su.get("thinking_delta") or su.get("thinking") or "")
                 if t_delta:
                     ctx.thinking += t_delta
-                    ctx.add_topics(_extract_thinking_topics(ctx.thinking))
+                    ctx.add_topics([ctx.scrub(tp) for tp in _extract_thinking_topics(ctx.thinking)])
                     ctx.emit({"type": "thinking_delta", "delta": t_delta})
 
                 if stype == "tool":
@@ -649,7 +667,7 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                     params = tinfo.get("parameters") or {}
                     output = tinfo.get("output")
                     dur = su.get("duration_seconds")
-                    summary = _summarize_tool_call(tname, params)
+                    summary = ctx.scrub(_summarize_tool_call(tname, params))
 
                     if state == "ACTIVE":
                         if isinstance(sidx, int):
@@ -669,8 +687,8 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                         "name": tname,
                         "title": summary,
                         "duration_seconds": round(float(dur), 2) if isinstance(dur, (int, float)) else None,
-                        "parameters": _truncate_str(params, 6000) if params else "",
-                        "output": _truncate_str(output, 12000) if output is not None else "",
+                        "parameters": ctx.scrub(_truncate_str(params, 6000)) if params else "",
+                        "output": ctx.scrub(_truncate_str(output, 12000)) if output is not None else "",
                     }
                     ctx.upsert_step(step_obj)
 
@@ -693,7 +711,7 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                         ctx.emit({"type": "tool_call", "tool_call": entry})
 
                 elif stype == "agent_response":
-                    c_delta = su.get("text_delta") or ""
+                    c_delta = ctx.scrub(su.get("text_delta") or "")
                     if c_delta:
                         ctx.content += c_delta
                         ctx.active_status = "Yanıt yazılıyor..."
@@ -736,11 +754,11 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                     ctx.agy_conversation_id = res_cid
                     db.update_chat(ctx.chat_id, agy_conversation_id=res_cid)
                 if not ctx.content and res.get("response"):
-                    ctx.content = str(res["response"])
+                    ctx.content = ctx.scrub(str(res["response"]))
                 if isinstance(res.get("usage"), dict) and res["usage"]:
                     ctx.usage = res["usage"]
                 if res.get("status") and res.get("status") != "SUCCESS" and not ctx.stop_requested:
-                    ctx.error = str(res.get("error") or res.get("status"))
+                    ctx.error = ctx.scrub(str(res.get("error") or res.get("status")))
 
         rc = await proc.wait()
         _sync_transcript_thinking(ctx, seen_thinking_steps, baseline_ref["min_step"])
@@ -756,8 +774,8 @@ async def run_spec(spec: Dict[str, Any]) -> None:
             gkind = "chat_stopped"
         elif rc != 0 and not ctx.content:
             ctx.status = "error"
-            err_tail = "\n".join(stderr_lines[-8:]).strip()
-            ctx.error = ctx.error or err_tail or f"AGY çıkış kodu {rc}"
+            err_tail = ctx.scrub("\n".join(stderr_lines[-8:]).strip())
+            ctx.error = ctx.scrub(ctx.error or err_tail or f"AGY çıkış kodu {rc}")
             final_content = f"**Hata:** {ctx.error}"
             gkind = "chat_error"
         else:
@@ -797,11 +815,12 @@ async def run_spec(spec: Dict[str, Any]) -> None:
             cleaned_already = True
         duration = round(time.monotonic() - ctx.started_mono, 2)
         ctx.status = "error"
-        ctx.error = str(exc)
+        safe_exc = ctx.scrub(str(exc))
+        ctx.error = safe_exc
         saved_msg = db.add_message(
             chat_id=ctx.chat_id,
             role="assistant",
-            content=f"**Worker Hatası:** {exc}",
+            content=f"**Worker Hatası:** {safe_exc}",
             thinking=ctx.thinking,
             tool_calls=ctx.tool_calls,
             steps=ctx.steps,

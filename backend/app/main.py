@@ -35,6 +35,7 @@ async def lifespan(_app: FastAPI):
     uploads.sweep_expired_uploads()
     try:
         sudo_vault.ensure_sudo_helpers()
+        sudo_vault.install_log_redaction_filter()
     except Exception as exc:
         logger.warning("Failed to initialize sudo helper scripts: %s", exc)
     worker_manager.reset_shutdown()
@@ -47,7 +48,7 @@ async def lifespan(_app: FastAPI):
         sweeper.cancel()
 
 
-app = FastAPI(title="AGYBot Control Panel API", version="1.7.1", lifespan=lifespan)
+app = FastAPI(title="AGYBot Control Panel API", version="1.7.2", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
