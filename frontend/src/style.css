@@ -648,11 +648,6 @@ a {
   max-width: 300px;
   color: var(--text);
 }
-.topbar-title-input {
-  max-width: 260px;
-  padding: 5px 9px;
-  font-size: 0.92rem;
-}
 .topbar-ws-pill {
   flex-shrink: 0;
 }

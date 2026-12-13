@@ -136,7 +136,8 @@ const messages = {
     },
     chat: {
       newChat: 'Yeni Sohbet',
-      renameTitle: 'Başlığı düzenlemek için tıklayın',
+      renameTitle: 'Yeni sohbet başlığı:',
+      renameChat: 'Başlığı Değiştir',
       settings: 'Ayarlar',
       chatSettings: 'Sohbet Ayarları',
       workspace: 'Proje / Çalışma Dizini',
@@ -326,7 +327,8 @@ const messages = {
     },
     chat: {
       newChat: 'New Chat',
-      renameTitle: 'Click to rename chat',
+      renameTitle: 'New chat title:',
+      renameChat: 'Rename Chat',
       settings: 'Settings',
       chatSettings: 'Chat Settings',
       workspace: 'Project / Workspace',

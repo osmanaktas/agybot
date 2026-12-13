@@ -67,8 +67,6 @@ const fileInputEl = ref<HTMLInputElement | null>(null)
 const settingsMenuRef = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
 const copiedConvId = ref(false)
-const editingTitle = ref(false)
-const titleDraft = ref('')
 const globalDetailOpen = ref(false)
 const isDragging = ref(false)
 const pendingFiles = ref<PendingAttachment[]>([])
@@ -383,16 +381,12 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-function startRename() {
+function renameActiveChat() {
   if (!props.chat) return
-  titleDraft.value = props.chat.title
-  editingTitle.value = true
-}
-
-function commitRename() {
-  editingTitle.value = false
-  if (props.chat && titleDraft.value.trim() && titleDraft.value.trim() !== props.chat.title) {
-    emit('update-chat', { title: titleDraft.value.trim() })
+  settingsOpen.value = false
+  const next = window.prompt(t.value.chat.renameTitle, props.chat.title)
+  if (next && next.trim() && next.trim() !== props.chat.title) {
+    emit('update-chat', { title: next.trim() })
   }
 }
 
@@ -413,23 +407,9 @@ function confirmDeleteActive() {
         <button class="btn btn-ghost mobile-only icon-btn" :title="t.common.menu" @click="emit('toggle-sidebar')">☰</button>
 
         <template v-if="chat">
-          <input
-            v-if="editingTitle"
-            v-model="titleDraft"
-            class="input topbar-title-input"
-            autofocus
-            @blur="commitRename"
-            @keyup.enter="commitRename"
-            @keyup.esc="editingTitle = false"
-          />
-          <button
-            v-else
-            class="topbar-chat-title"
-            :title="t.chat.renameTitle"
-            @click="startRename"
-          >
+          <div class="topbar-chat-title" :title="chat.title">
             {{ chat.title }}
-          </button>
+          </div>
           <span v-if="activeWorkspaceShort" class="pill topbar-ws-pill" :title="selectedWorkspace">
             📁 {{ activeWorkspaceShort }}
           </span>
@@ -573,6 +553,13 @@ function confirmDeleteActive() {
             </div>
 
             <div v-if="chat" class="dropdown-section dropdown-danger-zone">
+              <button
+                type="button"
+                class="dropdown-action"
+                @click="renameActiveChat"
+              >
+                <span>✏️ {{ t.chat.renameChat }}</span>
+              </button>
               <button
                 type="button"
                 class="dropdown-action danger"
