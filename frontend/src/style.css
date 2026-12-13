@@ -179,8 +179,43 @@ a {
   background: var(--bg-elev);
   border: 1px solid var(--border);
   border-radius: 18px;
-  padding: 32px 24px 26px;
+  padding: 20px 24px 26px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+.login-lang-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+.lang-seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.lang-seg-btn {
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: background 0.14s, color 0.14s;
+}
+.lang-seg-btn:hover {
+  color: var(--text);
+}
+.lang-seg-btn.active {
+  background: var(--accent);
+  color: #fff;
+}
+@media (max-width: 600px) {
+  .hide-xs {
+    display: none;
+  }
 }
 .login-hero {
   display: flex;
@@ -1241,11 +1276,11 @@ a {
 .composer-box {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 10px;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 13px;
-  padding: 8px 10px;
+  border-radius: 14px;
+  padding: 10px 11px;
 }
 .composer-box:focus-within {
   border-color: var(--accent);
@@ -1257,13 +1292,24 @@ a {
   outline: none;
   resize: none;
   font-size: 0.96rem;
-  line-height: 1.48;
-  max-height: 180px;
-  min-height: 26px;
+  line-height: 1.5;
+  padding: 4px 2px;
+  min-height: 6.4rem;
+  max-height: 280px;
   color: var(--text);
 }
-.composer-send-btn {
-  padding: 8px 15px;
+.composer-icon-send-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 11px;
+  flex-shrink: 0;
+}
+.spin-icon {
+  animation: spin360 0.9s linear infinite;
+}
+@keyframes spin360 {
+  to { transform: rotate(360deg); }
 }
 
 /* Right Inspector Drawer */
@@ -1777,14 +1823,14 @@ a {
 .media-attach-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 8px 11px;
-  border-radius: 8px;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 11px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   color: var(--text-muted);
-  font-size: 0.86rem;
-  font-weight: 600;
   flex-shrink: 0;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }

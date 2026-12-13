@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { useI18n } from '../i18n'
 
 const props = defineProps<{
   steps: any[]
@@ -10,6 +11,8 @@ const props = defineProps<{
   durationSeconds?: number | null
   globalExpanded?: boolean
 }>()
+
+const { t } = useI18n()
 
 const localExpanded = ref(false)
 const openNodes = reactive<Record<string, boolean>>({})
@@ -29,14 +32,14 @@ const isExpanded = computed(() => localExpanded.value)
 
 const effectiveTopics = computed(() => {
   const out: string[] = []
-  for (const t of props.topics || []) {
-    if (t && !out.includes(t)) out.push(t)
+  for (const tp of props.topics || []) {
+    if (tp && !out.includes(tp)) out.push(tp)
   }
   for (const s of props.steps || []) {
     if (s.kind === 'thinking') {
       if (Array.isArray(s.topics) && s.topics.length) {
-        for (const t of s.topics) {
-          if (t && !out.includes(t)) out.push(t)
+        for (const tp of s.topics) {
+          if (tp && !out.includes(tp)) out.push(tp)
         }
       } else if (s.title && !out.includes(s.title)) {
         out.push(s.title)
@@ -59,14 +62,19 @@ const hasAnything = computed(
 
 const summaryHeadline = computed(() => {
   if (props.active) {
-    return props.activeStatus || (effectiveTopics.value.length ? `Düşünüyor · ${effectiveTopics.value[effectiveTopics.value.length - 1]}` : 'Düşünüyor...')
+    return (
+      props.activeStatus ||
+      (effectiveTopics.value.length
+        ? t.value.tree.thinkingTopic(effectiveTopics.value[effectiveTopics.value.length - 1])
+        : t.value.tree.thinking)
+    )
   }
   const parts: string[] = []
-  if (props.steps && props.steps.length) parts.push(`${props.steps.length} adım`)
-  if (toolCount.value) parts.push(`${toolCount.value} araç`)
-  if (thinkCount.value) parts.push(`${thinkCount.value} düşünme`)
+  if (props.steps && props.steps.length) parts.push(`${props.steps.length} ${t.value.tree.stepsWord}`)
+  if (toolCount.value) parts.push(`${toolCount.value} ${t.value.tree.toolsWord}`)
+  if (thinkCount.value) parts.push(`${thinkCount.value} ${t.value.tree.thinkingWord}`)
   if (props.durationSeconds) parts.push(`${props.durationSeconds}s`)
-  return parts.length ? `Akış Özeti · ${parts.join(' · ')}` : 'Akış Detayı'
+  return parts.length ? `${t.value.tree.flowSummary} · ${parts.join(' · ')}` : t.value.tree.flowDetail
 })
 
 const toolSteps = computed(() => (props.steps || []).filter((s) => s.kind === 'tool'))
@@ -110,10 +118,9 @@ function hasNodeDetails(step: any): boolean {
 
 <template>
   <div v-if="hasAnything" class="exec-tree-wrap" :class="{ live: active }">
-    <!-- Header bar -->
     <div class="exec-tree-bar" @click="toggleTree">
       <div class="exec-bar-left">
-        <span class="tree-pm-btn" :title="isExpanded ? 'Detayı Gizle' : 'Detayı Göster'">
+        <span class="tree-pm-btn" :title="isExpanded ? t.tree.hideDetail : t.tree.showDetail">
           {{ isExpanded ? '−' : '+' }}
         </span>
         <span v-if="active" class="pulse-dot running"></span>
@@ -125,12 +132,11 @@ function hasNodeDetails(step: any): boolean {
         class="exec-detail-toggle"
         @click.stop="toggleTree"
       >
-        {{ isExpanded ? 'Detayı Gizle' : 'Detayı Göster' }}
+        {{ isExpanded ? t.tree.hideDetail : t.tree.showDetail }}
         <kbd class="kbd-hint">Ctrl+O</kbd>
       </button>
     </div>
 
-    <!-- Always-visible Thinking Topic Headings & Live Action strip -->
     <div v-if="effectiveTopics.length || toolSteps.length" class="topic-strip">
       <button
         v-for="(topic, idx) in effectiveTopics"
@@ -155,13 +161,12 @@ function hasNodeDetails(step: any): boolean {
       </button>
     </div>
 
-    <!-- Expandable Tree Body -->
     <div v-if="isExpanded" class="exec-tree-body">
       <div v-if="steps && steps.length" class="exec-tree-controls">
-        <span class="exec-tree-count">Adım Ağacı ({{ steps.length }})</span>
+        <span class="exec-tree-count">{{ t.tree.stepTree }} ({{ steps.length }})</span>
         <div style="display: flex; gap: 6px;">
-          <button type="button" class="mini-link" @click="expandAll(true)">+ Tümünü Aç</button>
-          <button type="button" class="mini-link" @click="expandAll(false)">− Tümünü Kapat</button>
+          <button type="button" class="mini-link" @click="expandAll(true)">{{ t.tree.expandAll }}</button>
+          <button type="button" class="mini-link" @click="expandAll(false)">{{ t.tree.collapseAll }}</button>
         </div>
       </div>
 
@@ -177,15 +182,13 @@ function hasNodeDetails(step: any): boolean {
             <span class="tree-icon">{{ nodeIcon(step) }}</span>
             <span class="tree-title">{{ step.title }}</span>
             <span class="tree-meta">
-              <span v-if="step.state === 'ACTIVE'" class="pill pill-blue pill-xs">çalışıyor</span>
+              <span v-if="step.state === 'ACTIVE'" class="pill pill-blue pill-xs">{{ t.tree.runningPill }}</span>
               <span v-else-if="step.duration_seconds != null">{{ step.duration_seconds }}s</span>
               <span v-if="step.thinking_tokens"> · {{ step.thinking_tokens }} tok</span>
             </span>
           </div>
 
-          <!-- Expanded children of this step -->
           <div v-if="openNodes[step.id]" class="tree-children">
-            <!-- Thinking step detail -->
             <template v-if="step.kind === 'thinking'">
               <div v-if="step.topics && step.topics.length" class="tree-sub-topics">
                 <div v-for="(tp, ti) in step.topics" :key="ti" class="tree-sub-topic-row">• {{ tp }}</div>
@@ -193,17 +196,15 @@ function hasNodeDetails(step: any): boolean {
               <pre v-if="step.detail" class="tree-pre">{{ step.detail }}</pre>
             </template>
 
-            <!-- Init step detail -->
             <template v-else-if="step.kind === 'init'">
               <div v-if="step.detail" class="tree-note">{{ step.detail }}</div>
             </template>
 
-            <!-- Tool step nested sub-branches: Parameters & Output -->
             <template v-else-if="step.kind === 'tool'">
               <div v-if="step.parameters" class="tree-sub-branch">
                 <div class="tree-sub-row" @click="toggleSub(`${step.id}:params`)">
                   <span class="tree-pm-sm">{{ openSubNodes[`${step.id}:params`] ? '−' : '+' }}</span>
-                  <span class="tree-sub-label">Parametreler</span>
+                  <span class="tree-sub-label">{{ t.tree.parameters }}</span>
                 </div>
                 <pre v-if="openSubNodes[`${step.id}:params`]" class="tree-pre">{{ step.parameters }}</pre>
               </div>
@@ -211,7 +212,7 @@ function hasNodeDetails(step: any): boolean {
               <div v-if="step.output" class="tree-sub-branch">
                 <div class="tree-sub-row" @click="toggleSub(`${step.id}:output`)">
                   <span class="tree-pm-sm">{{ openSubNodes[`${step.id}:output`] ? '−' : '+' }}</span>
-                  <span class="tree-sub-label">Çıktı ({{ step.output.length }} karakter)</span>
+                  <span class="tree-sub-label">{{ t.tree.outputChars(step.output.length) }}</span>
                 </div>
                 <pre v-if="openSubNodes[`${step.id}:output`]" class="tree-pre">{{ step.output }}</pre>
               </div>
@@ -220,10 +221,9 @@ function hasNodeDetails(step: any): boolean {
         </li>
       </ul>
 
-      <!-- Fallback raw thinking block if legacy message has thinking without steps -->
       <pre v-else-if="thinking" class="tree-pre">{{ thinking }}</pre>
       <div v-else class="exec-tree-wait">
-        Adım ayrıntıları bekleniyor...
+        {{ t.tree.waitingSteps }}
       </div>
     </div>
   </div>

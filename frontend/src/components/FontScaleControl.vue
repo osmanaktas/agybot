@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useFontScale } from '../fontScale'
+import { useI18n } from '../i18n'
 
 withDefaults(
   defineProps<{
@@ -10,15 +11,16 @@ withDefaults(
 )
 
 const { uiScale, increase, decrease, reset, minScale, maxScale } = useFontScale()
+const { t } = useI18n()
 const pctLabel = computed(() => `${Math.round(uiScale.value * 100)}%`)
 </script>
 
 <template>
-  <div class="font-trick" :class="{ compact }" role="group" aria-label="Yazı boyutu">
+  <div class="font-trick" :class="{ compact }" role="group" :aria-label="t.font.ariaLabel">
     <button
       type="button"
       class="font-trick-btn"
-      title="Yazıyı küçült"
+      :title="t.font.decrease"
       :disabled="uiScale <= minScale"
       @click="decrease"
     >
@@ -27,7 +29,7 @@ const pctLabel = computed(() => `${Math.round(uiScale.value * 100)}%`)
     <button
       type="button"
       class="font-trick-pct"
-      title="Varsayılan yazı boyutuna dön"
+      :title="t.font.reset"
       @click="reset"
     >
       {{ pctLabel }}
@@ -35,7 +37,7 @@ const pctLabel = computed(() => `${Math.round(uiScale.value * 100)}%`)
     <button
       type="button"
       class="font-trick-btn"
-      title="Yazıyı büyüt"
+      :title="t.font.increase"
       :disabled="uiScale >= maxScale"
       @click="increase"
     >

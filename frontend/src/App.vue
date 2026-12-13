@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { apiFetch, getToken, onUnauthorized, setToken, streamChatEvents, streamGlobalEvents } from './api'
+import { useI18n } from './i18n'
 import LoginView from './components/LoginView.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
 import ChatView from './components/ChatView.vue'
 import ChatsPage from './components/ChatsPage.vue'
 import AgentInspector from './components/AgentInspector.vue'
 
+const { t } = useI18n()
 const authenticated = ref(false)
 const checkingAuth = ref(true)
 
@@ -256,7 +258,7 @@ async function loadUsage(refresh = false) {
   try {
     usage.value = await apiFetch(`/api/agent/usage?refresh=${refresh ? 'true' : 'false'}`)
   } catch (err: any) {
-    usage.value = { ok: false, error: err?.message || 'Kota alınamadı', groups: [] }
+    usage.value = { ok: false, error: err?.message || t.value.inspector.quotaError, groups: [] }
   } finally {
     loadingUsage.value = false
   }
@@ -342,7 +344,7 @@ async function updateActiveChat(fields: Record<string, any>) {
 function attachStream(chatId: string) {
   resetStream()
   streaming.active = true
-  streaming.activeStatus = 'AGY hazırlanıyor...'
+  streaming.activeStatus = t.value.chat.preparing
   streamCtrl = streamChatEvents(
     chatId,
     (ev) => {
@@ -354,7 +356,7 @@ function attachStream(chatId: string) {
         streaming.content = ev.content || ''
         streaming.thinking = ev.thinking || ''
         streaming.topics = ev.topics || []
-        streaming.activeStatus = ev.active_status || 'Çalışıyor...'
+        streaming.activeStatus = ev.active_status || t.value.chat.running
         streaming.toolCalls = ev.tool_calls || []
         streaming.steps = ev.steps || []
         streaming.toolsCount = ev.tools_count || 0
@@ -463,7 +465,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="checkingAuth" class="login-shell">
-    <div class="loading-hint">Yükleniyor...</div>
+    <div class="loading-hint">{{ t.common.loading }}</div>
   </div>
 
   <LoginView v-else-if="!authenticated" @logged-in="bootstrap" />

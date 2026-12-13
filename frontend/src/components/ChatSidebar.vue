@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from '../i18n'
 import BotLogo from './BotLogo.vue'
 
 const props = defineProps<{
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
+const { t } = useI18n()
 const selectedWs = ref('')
 
 watch(
@@ -52,7 +54,7 @@ function shortWs(path: string): string {
             <div class="sidebar-brand-row">
               <span>AGYBot</span>
               <span v-if="runningCount > 0" class="pill pill-blue pill-xs">
-                {{ runningCount }} aktif
+                {{ runningCount }} {{ t.common.active }}
               </span>
             </div>
             <div class="sidebar-sub">
@@ -60,11 +62,11 @@ function shortWs(path: string): string {
             </div>
           </div>
         </div>
-        <button class="btn btn-ghost mobile-only icon-btn" title="Kapat" @click="emit('close')">✕</button>
+        <button class="btn btn-ghost mobile-only icon-btn" :title="t.common.close" @click="emit('close')">✕</button>
       </div>
 
       <div class="sidebar-new-box">
-        <select v-model="selectedWs" class="select-sm sidebar-ws-select" title="Yeni sohbet çalışma dizini">
+        <select v-model="selectedWs" class="select-sm sidebar-ws-select" :title="t.sidebar.workspaceTitle">
           <option
             v-for="ws in (overview?.workspaces || [])"
             :key="ws.path"
@@ -74,13 +76,13 @@ function shortWs(path: string): string {
           </option>
         </select>
         <button class="btn btn-primary sidebar-new-btn" @click="emit('create', selectedWs)">
-          + Yeni Sohbet
+          {{ t.sidebar.newChat }}
         </button>
       </div>
     </div>
 
-    <nav class="sidebar-nav" aria-label="Ana menü">
-      <div class="sidebar-section-label">Gezinme</div>
+    <nav class="sidebar-nav" :aria-label="t.sidebar.navigation">
+      <div class="sidebar-section-label">{{ t.sidebar.navigation }}</div>
 
       <button
         type="button"
@@ -90,8 +92,8 @@ function shortWs(path: string): string {
       >
         <span class="nav-item-icon">💬</span>
         <span class="nav-item-body">
-          <span class="nav-item-title">Sohbet Ekranı</span>
-          <span class="nav-item-sub">{{ activeChatTitle || 'Yeni sohbet' }}</span>
+          <span class="nav-item-title">{{ t.sidebar.chatScreen }}</span>
+          <span class="nav-item-sub">{{ activeChatTitle || t.sidebar.newChatSub }}</span>
         </span>
       </button>
 
@@ -99,13 +101,13 @@ function shortWs(path: string): string {
         href="/?view=chats"
         class="nav-item nav-link-item"
         :class="{ active: currentView === 'chats' }"
-        title="Tüm son sohbetleri ayrı sayfada aç"
+        :title="t.sidebar.recentChatsTitle"
         @click.prevent="emit('open-chats-page')"
       >
         <span class="nav-item-icon">🗂</span>
         <span class="nav-item-body">
-          <span class="nav-item-title">Son Sohbetler</span>
-          <span class="nav-item-sub">Tüm geçmiş &amp; terminal oturumları</span>
+          <span class="nav-item-title">{{ t.sidebar.recentChats }}</span>
+          <span class="nav-item-sub">{{ t.sidebar.recentChatsSub }}</span>
         </span>
         <span class="nav-item-trailing">
           <span class="pill pill-xs">{{ chats.length }}</span>
@@ -121,18 +123,17 @@ function shortWs(path: string): string {
       >
         <span class="nav-item-icon">⚙</span>
         <span class="nav-item-body">
-          <span class="nav-item-title">Ajan, Skills &amp; Kota</span>
+          <span class="nav-item-title">{{ t.sidebar.agentInspector }}</span>
           <span class="nav-item-sub">
             {{ overview?.skills_count || 0 }} skill · {{ overview?.mcp_servers?.length || 0 }} MCP
           </span>
         </span>
       </button>
 
-      <!-- Live parallel jobs quick-jump (only visible when tasks are running) -->
       <div v-if="runningChats.length > 0" class="sidebar-live-section">
         <div class="sidebar-section-label">
           <span class="pulse-dot running"></span>
-          Şu An Çalışanlar ({{ runningChats.length }})
+          {{ t.sidebar.runningNow }} ({{ runningChats.length }})
         </div>
         <button
           v-for="rc in runningChats"
@@ -155,9 +156,9 @@ function shortWs(path: string): string {
       <div class="sidebar-status-row">
         <span class="pill" :class="overview?.settings?.oauth?.authenticated ? 'pill-green' : 'pill-red'">
           <span class="pulse-dot" :style="{ background: overview?.settings?.oauth?.authenticated ? 'var(--green)' : 'var(--red)' }"></span>
-          {{ overview?.settings?.oauth?.authenticated ? `OAuth (${overview?.settings?.linux_user || 'user'})` : 'OAuth Kapalı' }}
+          {{ overview?.settings?.oauth?.authenticated ? `${t.sidebar.oauthOn} (${overview?.settings?.linux_user || 'user'})` : t.sidebar.oauthOff }}
         </span>
-        <span v-if="overview?.redis?.connected" class="pill pill-green" title="Redis çoklu sohbet senkronizasyonu aktif">
+        <span v-if="overview?.redis?.connected" class="pill pill-green" :title="t.sidebar.redisTitle">
           Redis ✓
         </span>
         <span v-if="overview?.system" class="pill">
@@ -170,12 +171,12 @@ function shortWs(path: string): string {
           target="_blank"
           rel="noopener"
           class="mini-link"
-          title="Son sohbetleri yeni tarayıcı sekmesinde aç"
+          :title="t.sidebar.recentChatsNewTabTitle"
         >
-          Son Sohbetler ↗
+          {{ t.sidebar.recentChatsNewTab }}
         </a>
         <button class="btn btn-ghost btn-xs" @click="emit('logout')">
-          Çıkış
+          {{ t.common.logout }}
         </button>
       </div>
     </div>

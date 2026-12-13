@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from '../i18n'
 import BotLogo from './BotLogo.vue'
 import FontScaleControl from './FontScaleControl.vue'
 
@@ -23,6 +24,8 @@ const emit = defineEmits<{
   (e: 'import-native', conv: any): void
 }>()
 
+const { locale, t, setLocale, getDateLocale } = useI18n()
+
 const activeTab = ref<'panel' | 'terminal'>('panel')
 const query = ref('')
 const nativeQuery = ref('')
@@ -38,8 +41,8 @@ watch(
   { immediate: true },
 )
 
-watch(activeTab, (t) => {
-  if (t === 'terminal' && props.nativeConvs.length === 0 && !props.loadingNative) {
+watch(activeTab, (tVal) => {
+  if (tVal === 'terminal' && props.nativeConvs.length === 0 && !props.loadingNative) {
     emit('load-native')
   }
 })
@@ -93,7 +96,7 @@ function shortWs(path: string): string {
 function fmtDate(iso: string): string {
   if (!iso) return ''
   try {
-    return new Date(iso).toLocaleString('tr-TR', {
+    return new Date(iso).toLocaleString(getDateLocale(), {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -105,7 +108,7 @@ function fmtDate(iso: string): string {
 }
 
 function confirmDelete(chat: any) {
-  if (window.confirm(`"${chat.title}" sohbetini silmek istediğinize emin misiniz?`)) {
+  if (window.confirm(t.value.chatsPage.confirmDelete(chat.title))) {
     emit('delete', chat.id)
   }
 }
@@ -115,36 +118,39 @@ function confirmDelete(chat: any) {
   <section class="main-pane">
     <header class="topbar">
       <div class="topbar-left">
-        <button class="btn btn-ghost mobile-only icon-btn" title="Menü" @click="emit('toggle-sidebar')">☰</button>
+        <button class="btn btn-ghost mobile-only icon-btn" :title="t.common.menu" @click="emit('toggle-sidebar')">☰</button>
         <button
           v-if="activeChatId"
           class="btn btn-ghost topbar-back-btn"
-          title="Aktif sohbete dön"
+          :title="t.chatsPage.backToChatTitle"
           @click="emit('back-to-chat')"
         >
-          ← Sohbet
+          {{ t.chatsPage.backToChat }}
         </button>
         <div class="topbar-title-group">
-          <h2 class="topbar-page-title">Son Sohbetler</h2>
+          <h2 class="topbar-page-title">{{ t.chatsPage.title }}</h2>
           <span class="pill">{{ chats.length }}</span>
           <span v-if="runningCount > 0" class="pill pill-blue">
             <span class="pulse-dot running"></span>
-            {{ runningCount }} aktif
+            {{ runningCount }} {{ t.common.active }}
           </span>
         </div>
       </div>
 
       <div class="topbar-right">
+        <div class="lang-seg hide-xs">
+          <button type="button" class="lang-seg-btn" :class="{ active: locale === 'tr' }" @click="setLocale('tr')">TR</button>
+          <button type="button" class="lang-seg-btn" :class="{ active: locale === 'en' }" @click="setLocale('en')">EN</button>
+        </div>
         <FontScaleControl compact />
         <button class="btn btn-primary" @click="emit('create', createWs || defaultWorkspace)">
-          + Yeni Sohbet
+          {{ t.chatsPage.newChat }}
         </button>
       </div>
     </header>
 
     <div class="chats-page-scroll">
       <div class="chats-page-inner">
-        <!-- Sub-navigation & quick new chat bar -->
         <div class="chats-page-toolbar">
           <div class="seg-tabs">
             <button
@@ -153,7 +159,7 @@ function confirmDelete(chat: any) {
               :class="{ active: activeTab === 'panel' }"
               @click="activeTab = 'panel'"
             >
-              💬 Panel Sohbetleri
+              💬 {{ t.chatsPage.tabPanel }}
               <span class="seg-count">{{ chats.length }}</span>
             </button>
             <button
@@ -162,23 +168,22 @@ function confirmDelete(chat: any) {
               :class="{ active: activeTab === 'terminal' }"
               @click="activeTab = 'terminal'"
             >
-              🖥 Terminal AGY Oturumları
+              🖥 {{ t.chatsPage.tabTerminal }}
               <span v-if="nativeConvs.length" class="seg-count">{{ nativeConvs.length }}</span>
             </button>
           </div>
 
           <div v-if="redisConnected" class="pill pill-green">
-            Redis Canlı Senkron ✓
+            {{ t.chatsPage.redisSyncBadge }}
           </div>
         </div>
 
-        <!-- TAB 1: PANEL CHATS -->
         <template v-if="activeTab === 'panel'">
           <div class="chats-filter-bar">
             <input
               v-model="query"
               class="input chats-search-input"
-              placeholder="Sohbet başlığı, içerik veya proje ara..."
+              :placeholder="t.chatsPage.searchPlaceholder"
             />
             <button
               type="button"
@@ -186,7 +191,7 @@ function confirmDelete(chat: any) {
               :class="onlyRunning ? 'btn-primary' : 'btn-ghost'"
               @click="onlyRunning = !onlyRunning"
             >
-              ⚡ Çalışanlar ({{ runningCount }})
+              ⚡ {{ t.chatsPage.onlyRunning }} ({{ runningCount }})
             </button>
           </div>
 
@@ -197,7 +202,7 @@ function confirmDelete(chat: any) {
               :class="{ active: wsFilter === 'all' }"
               @click="wsFilter = 'all'"
             >
-              Tüm Projeler
+              {{ t.chatsPage.allProjects }}
             </button>
             <button
               v-for="proj in availableProjects"
@@ -213,13 +218,9 @@ function confirmDelete(chat: any) {
 
           <div v-if="filteredChats.length === 0" class="chats-empty-box">
             <BotLogo :size="58" :animated="true" :glow="true" uid="chats-empty" />
-            <h3>{{ chats.length === 0 ? 'Henüz sohbet başlatılmadı' : 'Aramayla eşleşen sohbet yok' }}</h3>
+            <h3>{{ chats.length === 0 ? t.chatsPage.emptyTitle : t.chatsPage.emptyFilterTitle }}</h3>
             <p>
-              {{
-                chats.length === 0
-                  ? 'Bir proje seçip yeni bir AGY sohbeti oluşturarak başlayabilirsiniz.'
-                  : 'Arama veya proje filtresini temizleyip tekrar deneyin.'
-              }}
+              {{ chats.length === 0 ? t.chatsPage.emptyDesc : t.chatsPage.emptyFilterDesc }}
             </p>
             <div class="chats-empty-actions">
               <button
@@ -228,14 +229,14 @@ function confirmDelete(chat: any) {
                 class="btn btn-ghost"
                 @click="query = ''; wsFilter = 'all'; onlyRunning = false"
               >
-                Filtreleri Temizle
+                {{ t.chatsPage.clearFilters }}
               </button>
               <button
                 type="button"
                 class="btn btn-primary"
                 @click="emit('create', wsFilter !== 'all' ? wsFilter : (createWs || defaultWorkspace))"
               >
-                + Yeni Sohbet Başlat
+                {{ t.chatsPage.startNewChat }}
               </button>
             </div>
           </div>
@@ -250,11 +251,11 @@ function confirmDelete(chat: any) {
             >
               <div class="chat-card-top">
                 <div class="chat-card-title-row">
-                  <span v-if="chat.is_running" class="pulse-dot running" title="Arka planda çalışıyor"></span>
+                  <span v-if="chat.is_running" class="pulse-dot running" :title="t.chatsPage.runningTooltip"></span>
                   <h3 class="chat-card-title">{{ chat.title }}</h3>
                 </div>
                 <div class="chat-card-badges">
-                  <span v-if="chat.id === activeChatId" class="pill pill-blue">Açık</span>
+                  <span v-if="chat.id === activeChatId" class="pill pill-blue">{{ t.chatsPage.badgeOpen }}</span>
                   <span class="pill">📁 {{ shortWs(chat.workspace) }}</span>
                 </div>
               </div>
@@ -265,12 +266,12 @@ function confirmDelete(chat: any) {
               </div>
 
               <p class="chat-card-preview">
-                {{ chat.last_preview || 'Henüz mesaj yok — açıp yazmaya başlayın.' }}
+                {{ chat.last_preview || t.chatsPage.noMessagesYet }}
               </p>
 
               <div class="chat-card-footer">
                 <div class="chat-card-meta">
-                  <span>{{ chat.message_count || 0 }} mesaj</span>
+                  <span>{{ chat.message_count || 0 }} {{ t.chatsPage.messageCount }}</span>
                   <span>·</span>
                   <span>{{ fmtDate(chat.updated_at) }}</span>
                   <template v-if="chat.agy_conversation_id">
@@ -285,7 +286,7 @@ function confirmDelete(chat: any) {
                     target="_blank"
                     rel="noopener"
                     class="btn btn-ghost btn-xs"
-                    title="Yeni sekmede aç"
+                    :title="t.chatsPage.openNewTab"
                   >
                     ↗
                   </a>
@@ -294,12 +295,12 @@ function confirmDelete(chat: any) {
                     class="btn btn-ghost btn-xs"
                     @click="emit('select', chat.id)"
                   >
-                    Aç
+                    {{ t.common.open }}
                   </button>
                   <button
                     type="button"
                     class="btn btn-danger btn-xs"
-                    title="Sohbeti sil"
+                    :title="t.chatsPage.deleteChatTitle"
                     @click="confirmDelete(chat)"
                   >
                     🗑
@@ -310,20 +311,16 @@ function confirmDelete(chat: any) {
           </div>
         </template>
 
-        <!-- TAB 2: TERMINAL AGY SESSIONS -->
         <template v-else>
           <div class="native-info-banner">
-            <span>
-              Sunucuda terminalden açılmış geçmiş <code>agy</code> oturumlarıdır. Yalnızca disk kaydıdır (RAM/CPU kullanmaz);
-              herhangi birini panele aktarıp aynı bağlamla devam edebilirsiniz.
-            </span>
+            <span>{{ t.chatsPage.terminalBanner }}</span>
             <button
               type="button"
               class="btn btn-ghost btn-xs"
               :disabled="loadingNative"
               @click="emit('load-native')"
             >
-              {{ loadingNative ? 'Yükleniyor...' : '↻ Yenile' }}
+              {{ loadingNative ? t.common.loading : `↻ ${t.common.refresh}` }}
             </button>
           </div>
 
@@ -331,17 +328,17 @@ function confirmDelete(chat: any) {
             <input
               v-model="nativeQuery"
               class="input chats-search-input"
-              placeholder="Terminal oturumu başlığı veya UUID ara..."
+              :placeholder="t.chatsPage.terminalSearchPlaceholder"
             />
           </div>
 
           <div v-if="loadingNative" class="chats-empty-box">
-            <p>Terminal oturumları okunuyor...</p>
+            <p>{{ t.chatsPage.terminalLoading }}</p>
           </div>
 
           <div v-else-if="filteredNative.length === 0" class="chats-empty-box">
-            <h3>Terminal AGY oturumu bulunamadı</h3>
-            <p>Sunucuda terminal üzerinden açılmış uygun oturum yok veya arama eşleşmedi.</p>
+            <h3>{{ t.chatsPage.terminalEmptyTitle }}</h3>
+            <p>{{ t.chatsPage.terminalEmptyDesc }}</p>
           </div>
 
           <div v-else class="chats-grid">
@@ -365,7 +362,7 @@ function confirmDelete(chat: any) {
                   class="btn btn-primary btn-xs"
                   @click="emit('import-native', nc)"
                 >
-                  Panele Aktar →
+                  {{ t.chatsPage.importAndContinue }}
                 </button>
               </div>
             </article>
