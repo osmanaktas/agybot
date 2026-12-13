@@ -353,22 +353,27 @@ def get_system_metrics() -> Dict[str, Any]:
 
 
 def list_workspaces() -> List[Dict[str, Any]]:
+    """Lists project folders under USER_HOME that contain AGENTS.md (plus any explicit ALLOWED_WORKSPACES)."""
     configured = get_configured_workspaces()
-    extra: List[str] = []
-    project_markers = (".git", "AGENTS.md", "package.json", "backend", "frontend", "pyproject.toml")
+    discovered: List[str] = []
     try:
         for entry in sorted(USER_HOME.iterdir()):
             if not entry.is_dir() or entry.name.startswith("."):
                 continue
-            s = str(entry.resolve())
-            if s in configured:
+            if not (entry / "AGENTS.md").is_file():
                 continue
-            if any((entry / m).exists() for m in project_markers):
-                extra.append(s)
+            s = str(entry.resolve())
+            if s not in configured:
+                discovered.append(s)
     except OSError:
         pass
 
-    all_paths = configured + extra
+    all_paths = configured + discovered
+    if not all_paths:
+        default_p = Path(DEFAULT_WORKSPACE).resolve()
+        if default_p.exists() and default_p.is_dir():
+            all_paths = [str(default_p)]
+
     result: List[Dict[str, Any]] = []
     for p_str in all_paths:
         p = Path(p_str)
@@ -376,7 +381,7 @@ def list_workspaces() -> List[Dict[str, Any]]:
             {
                 "path": p_str,
                 "name": p.name if p != USER_HOME else "~ (home)",
-                "has_agents_md": (p / "AGENTS.md").exists(),
+                "has_agents_md": (p / "AGENTS.md").is_file(),
                 "has_git": (p / ".git").exists(),
                 "is_default": p_str == str(Path(DEFAULT_WORKSPACE).resolve()),
             }

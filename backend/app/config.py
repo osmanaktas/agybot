@@ -12,6 +12,7 @@ ENV_FILE = APP_ROOT / ".env"
 DATA_DIR = Path(os.getenv("DATA_DIR", str(APP_ROOT / "data"))).resolve()
 DB_PATH = DATA_DIR / "agybot.db"
 TMP_UPLOAD_DIR = Path(os.getenv("TMP_UPLOAD_DIR", str(DATA_DIR / "tmp_uploads"))).resolve()
+RUNNER_LOGS_DIR = DATA_DIR / "runner_logs"
 
 load_dotenv(ENV_FILE)
 
@@ -31,6 +32,11 @@ DEFAULT_WORKSPACE = os.getenv("DEFAULT_WORKSPACE", str(APP_ROOT))
 PORT = int(os.getenv("PORT", "8190"))
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "95"))
 TMP_UPLOAD_TTL_MINUTES = int(os.getenv("TMP_UPLOAD_TTL_MINUTES", "60"))
+
+# Redis multi-chat synchronization & restart-proof runner settings
+REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/11").strip()
+MAX_CONCURRENT_RUNS = int(os.getenv("MAX_CONCURRENT_RUNS", "3"))
+MIN_AVAILABLE_MB_FOR_PARALLEL = int(os.getenv("MIN_AVAILABLE_MB_FOR_PARALLEL", "1100"))
 
 
 def get_cors_origins() -> List[str]:
@@ -60,7 +66,7 @@ def get_jwt_secret() -> str:
 
 
 def get_configured_workspaces() -> List[str]:
-    raw = os.getenv("ALLOWED_WORKSPACES", DEFAULT_WORKSPACE)
+    raw = os.getenv("ALLOWED_WORKSPACES", "").strip()
     out: List[str] = []
     for item in raw.split(","):
         p = item.strip()
@@ -71,7 +77,7 @@ def get_configured_workspaces() -> List[str]:
             s = str(rp)
             if s not in out:
                 out.append(s)
-    return out or [str(APP_ROOT)]
+    return out
 
 
 def validate_workspace(path_str: str) -> str:

@@ -164,3 +164,68 @@ export function uploadTempMedia(
     abort: () => xhr.abort(),
   }
 }
+
+export function streamGlobalEvents(
+  onEvent: (ev: any) => void,
+  onReconnect?: () => void,
+): AbortController {
+  const ctrl = new AbortController()
+
+  ;(async () => {
+    let attempt = 0
+    while (!ctrl.signal.aborted) {
+      const token = getToken()
+      if (!token) break
+      try {
+        const res = await fetch('/api/events', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'text/event-stream',
+          },
+          signal: ctrl.signal,
+        })
+        if (res.status === 401) {
+          setToken('')
+          unauthorizedHandler?.()
+          break
+        }
+        if (!res.ok || !res.body) {
+          throw new Error(`Global stream HTTP ${res.status}`)
+        }
+        if (attempt > 0) onReconnect?.()
+        attempt = 0
+
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        while (!ctrl.signal.aborted) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const chunks = buffer.split('\n\n')
+          buffer = chunks.pop() || ''
+          for (const chunk of chunks) {
+            for (const line of chunk.split('\n')) {
+              if (!line.startsWith('data:')) continue
+              const raw = line.slice(5).trim()
+              if (!raw) continue
+              try {
+                onEvent(JSON.parse(raw))
+              } catch {
+                // ignore malformed frame
+              }
+            }
+          }
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || ctrl.signal.aborted) break
+      }
+      attempt += 1
+      await new Promise((r) => setTimeout(r, Math.min(5000, 1000 * attempt)))
+    }
+  })()
+
+  return ctrl
+}

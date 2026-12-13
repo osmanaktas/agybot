@@ -109,6 +109,13 @@ function fmtReset(iso: string): string {
           </h4>
           <div class="kv-row"><span class="kv-k">CLI Sürümü</span><span class="kv-v">{{ overview?.agy_version || '-' }}</span></div>
           <div class="kv-row"><span class="kv-k">Linux Kullanıcısı</span><span class="kv-v">{{ overview?.settings?.linux_user || '-' }}</span></div>
+          <div class="kv-row">
+            <span class="kv-k">Redis Senkronizasyon</span>
+            <span class="pill" :class="overview?.redis?.connected ? 'pill-green' : 'pill-amber'">
+              {{ overview?.redis?.connected ? `Bağlı (v${overview.redis.version || 'OK'})` : 'Kapalı' }}
+            </span>
+          </div>
+          <div class="kv-row"><span class="kv-k">Aktif Paralel Sohbet</span><span class="kv-v">{{ overview?.active_runs?.length || 0 }} / {{ overview?.max_concurrent_runs || 3 }}</span></div>
           <div class="kv-row"><span class="kv-k">Varsayılan Model</span><span class="kv-v">{{ overview?.settings?.active_model || '-' }}</span></div>
           <div class="kv-row"><span class="kv-k">.gemini Dizini</span><span class="kv-v">{{ overview?.settings?.gemini_dir || '~/.gemini' }}</span></div>
           <div class="kv-row"><span class="kv-k">OAuth Son Güncelleme</span><span class="kv-v">{{ fmtReset(overview?.settings?.oauth?.updated_at) || '-' }}</span></div>

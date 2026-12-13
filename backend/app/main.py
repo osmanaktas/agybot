@@ -11,10 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agy_inspector, db, uploads
+from . import agy_inspector, db, redis_bus, uploads
 from .agy_worker import worker_manager
 from .auth import create_access_token, require_auth, verify_password
-from .config import DEFAULT_WORKSPACE, JWT_ISSUER, LINUX_USER, MAX_UPLOAD_MB, get_cors_origins, validate_workspace
+from .config import DEFAULT_WORKSPACE, JWT_ISSUER, LINUX_USER, MAX_CONCURRENT_RUNS, MAX_UPLOAD_MB, get_cors_origins, validate_workspace
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
 logger = logging.getLogger("agybot.api")
@@ -41,7 +41,7 @@ async def lifespan(_app: FastAPI):
         sweeper.cancel()
 
 
-app = FastAPI(title="AGYBot Control Panel API", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="AGYBot Control Panel API", version="1.3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -84,12 +84,31 @@ class SendMessageRequest(BaseModel):
 @app.get("/health")
 @app.get("/api/health")
 async def health() -> Dict[str, Any]:
+    rhealth = redis_bus.check_redis_health()
     return {
         "status": "ok",
         "service": JWT_ISSUER,
         "engine": "granian-rust-asgi",
+        "redis_connected": rhealth.get("connected", False),
         "active_runs": len(worker_manager.list_active_runs()),
     }
+
+
+@app.get("/api/events")
+async def global_events(_user: Dict[str, Any] = Depends(require_auth)) -> StreamingResponse:
+    async def _gen():
+        async for ev in worker_manager.subscribe_global():
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/auth/login")
@@ -152,6 +171,8 @@ async def agent_overview(
         "workspace": ws,
         "default_workspace": DEFAULT_WORKSPACE,
         "max_upload_mb": MAX_UPLOAD_MB,
+        "max_concurrent_runs": MAX_CONCURRENT_RUNS,
+        "redis": redis_bus.check_redis_health(),
         "temp_uploads": uploads.get_temp_stats(),
         "settings": settings,
         "mcp_servers": mcp_plugins["mcp_servers"],
@@ -238,10 +259,13 @@ async def agent_native_conversations(
 @app.get("/api/chats")
 async def list_chats(_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
     chats = db.list_chats()
+    active_map = {r["chat_id"]: r for r in worker_manager.list_active_runs()}
     for c in chats:
-        run = worker_manager.get_active_run(c["id"])
+        run = active_map.get(c["id"])
         c["is_running"] = run is not None
-    return {"chats": chats}
+        c["run_status"] = run.get("status") if run else None
+        c["active_status"] = run.get("active_status") if run else None
+    return {"chats": chats, "active_count": len(active_map)}
 
 
 @app.post("/api/chats")
@@ -276,11 +300,13 @@ async def get_chat(
     messages = db.list_messages(chat_id)
     run = worker_manager.get_active_run(chat_id)
     chat["is_running"] = run is not None
+    chat["run_status"] = run.get("status") if run else None
+    chat["active_status"] = run.get("active_status") if run else None
     brain_files = agy_inspector.list_brain_files(chat.get("agy_conversation_id"))
     return {
         "chat": chat,
         "messages": messages,
-        "active_run": run.snapshot() if run else None,
+        "active_run": run,
         "brain_files": brain_files,
     }
 
@@ -387,7 +413,7 @@ async def send_message(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     chat["is_running"] = True
-    return {"chat": chat, "user_message": user_msg, "run_id": run.run_id}
+    return {"chat": chat, "user_message": user_msg, "run_id": run["run_id"]}
 
 
 @app.get("/api/chats/{chat_id}/stream")

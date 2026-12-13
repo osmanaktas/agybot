@@ -1,9 +1,9 @@
-# Systemd Service for AGYBot Backend (FastAPI + Granian Rust ASGI)
+# Systemd Service for AGYBot Backend (FastAPI + Granian Rust ASGI + Redis)
 # Copy to /etc/systemd/system/agybot-backend.service and replace YOUR_USER & /path/to/agybot.
 
 [Unit]
 Description=AGYBot Web Control Panel Backend (FastAPI + Granian Rust ASGI)
-After=network-online.target
+After=network-online.target redis-server.service
 Wants=network-online.target
 
 [Service]
@@ -16,6 +16,8 @@ Environment=PYTHONUNBUFFERED=1
 # Forces libc DNS resolution (IPv4 preference) to avoid IPv6 403 blocks on cloud VPS hosts
 Environment=GODEBUG=netdns=cgo
 ExecStart=/path/to/agybot/backend/.venv/bin/granian app.main:app --interface asgi --host 127.0.0.1 --port 8190 --workers 1 --http auto
+# CRITICAL: Keep KillMode=process so restarting the backend NEVER kills detached running AGY chats!
+KillMode=process
 Restart=always
 RestartSec=3
 

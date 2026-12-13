@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { apiFetch, getToken, onUnauthorized, setToken, streamChatEvents } from './api'
+import { apiFetch, getToken, onUnauthorized, setToken, streamChatEvents, streamGlobalEvents } from './api'
 import LoginView from './components/LoginView.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
 import ChatView from './components/ChatView.vue'
@@ -44,6 +44,56 @@ const streaming = reactive({
 })
 
 let streamCtrl: AbortController | null = null
+let globalCtrl: AbortController | null = null
+
+function startGlobalSync() {
+  globalCtrl?.abort()
+  globalCtrl = streamGlobalEvents(
+    (ev) => {
+      if (ev.type === 'sync' && Array.isArray(ev.active_runs)) {
+        const byId = new Map(ev.active_runs.map((r: any) => [r.chat_id, r]))
+        chats.value = chats.value.map((c) => {
+          const r: any = byId.get(c.id)
+          return {
+            ...c,
+            is_running: Boolean(r),
+            run_status: r ? r.status : null,
+            active_status: r ? r.active_status : null,
+          }
+        })
+        if (activeChatId.value && byId.has(activeChatId.value) && !streaming.active) {
+          attachStream(activeChatId.value)
+        }
+      } else if (ev.type === 'chat_started' || ev.type === 'chat_progress') {
+        const found = chats.value.some((c) => c.id === ev.chat_id)
+        if (!found) {
+          loadChats()
+        } else {
+          chats.value = chats.value.map((c) =>
+            c.id === ev.chat_id
+              ? { ...c, is_running: true, run_status: ev.status || 'running', active_status: ev.active_status || c.active_status }
+              : c,
+          )
+        }
+        if (activeChatId.value === ev.chat_id && !streaming.active) {
+          attachStream(ev.chat_id)
+        }
+      } else if (ev.type === 'chat_done' || ev.type === 'chat_stopped' || ev.type === 'chat_error') {
+        chats.value = chats.value.map((c) =>
+          c.id === ev.chat_id ? { ...c, is_running: false, run_status: null, active_status: null } : c,
+        )
+        loadChats()
+        if (activeChatId.value === ev.chat_id && !streaming.active) {
+          selectChat(ev.chat_id)
+        }
+      }
+    },
+    () => {
+      loadChats()
+      if (activeChatId.value) selectChat(activeChatId.value)
+    },
+  )
+}
 
 function resetStream() {
   streamCtrl?.abort()
@@ -74,6 +124,8 @@ function upsertLiveStep(step: any) {
 
 function logout() {
   resetStream()
+  globalCtrl?.abort()
+  globalCtrl = null
   setToken('')
   authenticated.value = false
   chats.value = []
@@ -89,6 +141,7 @@ onUnauthorized(() => {
 async function bootstrap() {
   authenticated.value = true
   await Promise.all([loadChats(), loadOverview(), loadModels()])
+  startGlobalSync()
   loadUsage(false)
   if (chats.value.length > 0 && !activeChatId.value) {
     await selectChat(chats.value[0].id)
@@ -159,7 +212,7 @@ async function selectChat(chatId: string) {
   brainFiles.value = res.brain_files || []
   loadOverview(res.chat.workspace)
 
-  if (res.active_run && res.active_run.status === 'running') {
+  if (res.active_run && (res.active_run.status === 'running' || res.active_run.status === 'queued')) {
     attachStream(chatId)
   }
 }
@@ -328,6 +381,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   resetStream()
+  globalCtrl?.abort()
 })
 </script>
 

@@ -31,8 +31,9 @@
 Want a **GrokBot / OpenBot-style remote AI coding workspace** on your own domain without heavy Electron/Xvfb containers or commercial licensing restrictions?
 
 - **Uses your already-authenticated `agy` CLI directly** — zero second OAuth setup, works seamlessly with your Google AI Pro / Google AI Ultra plan (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`, Claude/GPT pools).
-- **Ultra-lightweight (~35 MB RAM idle)** — Rust-powered **Granian ASGI** + SQLite WAL + Vue 3 SPA (65 KB gzip). Zero Electron/Chromium overhead when idle.
-- **Mobile-first & Screen-Lock Safe** — Runs each `agy` worker asynchronously in the background. Lock your phone or refresh your browser mid-task; AGYBot keeps streaming to SQLite and seamlessly reconnects live when you return.
+- **Ultra-lightweight (~35 MB RAM idle)** — Rust-powered **Granian ASGI** + SQLite WAL + Vue 3 SPA (~70 KB gzip). Zero Electron/Chromium overhead when idle.
+- **Multi-Chat & Restart-Proof Persistence (Redis + Detached Runners):** Run multiple chats in parallel across projects. Each `agy` turn executes in its own detached OS process synced via **Redis Hash + Pub/Sub** and saved to SQLite WAL — closing your phone, locking your screen, switching chats, or even **restarting the backend service** (`KillMode=process`) never interrupts running tasks!
+- **Auto-Discovered `AGENTS.md` Workspaces:** Automatically lists project folders inside your home directory that contain an `AGENTS.md` file (clean, focused project picker without clutter).
 - **Real-Time Thinking Topic Headings & Interactive `+`/`-` Execution Tree (`Ctrl+O`)** — Watch live thinking topics as they happen and expand any step (`thinking`, `tool`, `parameters`, `output`, `duration`) right inside the chat stream.
 - **100% Self-Hosted on Your Own Domain** — Includes ready-to-use **Cloudflare DNS**, **Nginx SSE reverse proxy**, **Let's Encrypt SSL**, and **systemd** templates.
 
@@ -63,7 +64,9 @@ flowchart LR
     CF["Cloudflare DNS + SSL\n(agybot.yourdomain.com)"]
     Nginx["Nginx Reverse Proxy\n(SPA Static + SSE proxy_buffering off)"]
     Granian["FastAPI + Granian\n(Rust ASGI · 127.0.0.1:8190)"]
+    Redis[("Redis\nActive State + Pub/Sub")]
     DB[("SQLite WAL\ndata/agybot.db")]
+    Runner["Detached AGY Runner(s)\n(Survives Backend Restart)"]
     AGY["Official agy CLI\n(--output-format stream-json)"]
     Gemini["~/.gemini\nSkills · MCP · Rules · OAuth"]
 
@@ -72,7 +75,11 @@ flowchart LR
     Nginx -->|/assets + SPA| Browser
     Nginx -->|/api/* SSE| Granian
     Granian <--> DB
-    Granian <-->|Subprocess + Transcript| AGY
+    Granian <-->|Live Sync & /api/events| Redis
+    Granian -.->|Spawn detached| Runner
+    Runner <-->|State & Events| Redis
+    Runner --> DB
+    Runner <-->|Subprocess + Transcript| AGY
     Granian -->|Read-only Inspector| Gemini
 ```
 
@@ -82,6 +89,7 @@ flowchart LR
 
 - **Linux VPS or macOS** (Ubuntu 22.04 / 24.04 / 26.04 or Debian 12+)
 - **Google Antigravity CLI (`agy`)** installed and signed in (`agy login` & `agy --version`)
+- **Redis 6+** (`sudo apt install -y redis-server`) — powers live multi-chat state sync, global `/api/events` streaming across devices, and restart-proof runner reattachment
 - **Python 3.11+** (`python3-venv`)
 - **Node.js 20+** (`npm`)
 
@@ -96,7 +104,15 @@ git clone https://github.com/osmanaktas/agybot.git
 cd agybot
 ```
 
-### 2. Configure `.env`
+### 2. Ensure Redis is Running
+
+```bash
+sudo apt install -y redis-server
+sudo systemctl enable --now redis-server
+redis-cli ping   # should return PONG
+```
+
+### 3. Configure `.env`
 
 Copy `.env.example` to `.env` and fill in your password and a random JWT secret:
 
@@ -113,7 +129,7 @@ openssl rand -hex 32
 
 Edit `.env` (see the full table below).
 
-### 3. Install Backend (Python + Granian Rust ASGI)
+### 4. Install Backend (Python + Granian Rust ASGI)
 
 ```bash
 python3 -m venv backend/.venv
@@ -121,7 +137,7 @@ backend/.venv/bin/pip install --upgrade pip
 backend/.venv/bin/pip install -r backend/requirements.txt
 ```
 
-### 4. Build Frontend (Vue 3 + Vite)
+### 5. Build Frontend (Vue 3 + Vite)
 
 ```bash
 cd frontend
@@ -130,7 +146,7 @@ npm run build
 cd ..
 ```
 
-### 5. Run Locally
+### 6. Run Locally
 
 ```bash
 cd backend
@@ -160,9 +176,12 @@ Copy [`.env.example`](.env.example) to `.env` (never commit `.env` to Git):
 | `AGY_USER` | No | Current OS user | Linux username owning `~/.gemini`. |
 | `AGY_HOME` | No | Current `$HOME` | Home directory containing `.gemini/` and your project folders. |
 | `DEFAULT_WORKSPACE` | No | Repo root | Default working directory for new chats. |
-| `ALLOWED_WORKSPACES` | No | `DEFAULT_WORKSPACE` | Comma-separated project folders shown first in the workspace dropdown. |
+| `ALLOWED_WORKSPACES` | No | *(auto-discovered)* | Optional comma-separated extra project folders. By default, AGYBot automatically lists subdirectories under `AGY_HOME` that contain an `AGENTS.md` file. |
 | `AGY_GODEBUG` | No | `netdns=cgo` | Forces libc DNS (IPv4 preference). Fixes Google `403 Forbidden` over IPv6 on cloud VPS hosts (OVH, Hetzner, etc.). |
 | `PORT` | No | `8190` | Local TCP port for Granian ASGI server. |
+| `REDIS_URL` | **Yes** | `redis://127.0.0.1:6379/11` | Redis connection URL for real-time multi-chat state synchronization, global SSE events (`/api/events`), and restart-proof stream reattachment. |
+| `MAX_CONCURRENT_RUNS` | No | `3` | Maximum simultaneous parallel `agy` runs (excess runs queue automatically with live queue status). |
+| `MIN_AVAILABLE_MB_FOR_PARALLEL` | No | `1100` | Minimum free host RAM (MB) required before launching an additional parallel `agy` slot. |
 | `MAX_UPLOAD_MB` | No | `95` | Max size per uploaded image/video in MB (kept ≤ 95 MB for Cloudflare Free's 100 MB request limit). |
 | `TMP_UPLOAD_TTL_MINUTES` | No | `60` | Safety TTL (minutes) to sweep abandoned temp uploads (normal runs delete files immediately after `agy` finishes). |
 
@@ -215,7 +234,7 @@ sudo systemctl enable --now agybot-backend.service
 curl -fsS http://127.0.0.1:8190/health
 ```
 
-> **Note:** Keep `--workers 1` in Granian so in-memory live streaming runs and SSE subscribers share one lightweight process.
+> **Note:** Keep `KillMode=process` in `agybot-backend.service` so restarting the backend never interrupts active detached `agy` chats — they stay synchronized in Redis and seamlessly reattach when Granian comes back online.
 
 ### Step 4: Nginx Reverse Proxy (Vue SPA + Unbuffered SSE)
 

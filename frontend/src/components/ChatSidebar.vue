@@ -32,6 +32,8 @@ watch(
   { immediate: true },
 )
 
+const runningCount = computed(() => props.chats.filter((c) => c.is_running).length)
+
 const filteredChats = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return props.chats
@@ -87,7 +89,12 @@ function confirmDelete(chat: any) {
             </svg>
           </div>
           <div>
-            <div>AGYBot</div>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <span>AGYBot</span>
+              <span v-if="runningCount > 0" class="pill pill-blue" style="font-size: 10px; padding: 1px 6px;">
+                {{ runningCount }} aktif
+              </span>
+            </div>
             <div style="font-size: 11px; color: var(--text-dim); font-weight: 500;">
               {{ overview?.agy_version ? `agy ${overview.agy_version}` : 'Antigravity Web' }}
             </div>
@@ -143,6 +150,12 @@ function confirmDelete(chat: any) {
           <span>{{ chat.message_count || 0 }} msj</span>
           <span style="margin-left: auto;">{{ fmtDate(chat.updated_at) }}</span>
         </div>
+        <div
+          v-if="chat.is_running && chat.active_status"
+          style="font-size: 11px; color: #93c5fd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+        >
+          {{ chat.active_status }}
+        </div>
       </div>
 
       <div style="margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px;">
@@ -181,8 +194,11 @@ function confirmDelete(chat: any) {
           <span class="pulse-dot" :style="{ background: overview?.settings?.oauth?.authenticated ? 'var(--green)' : 'var(--red)' }"></span>
           {{ overview?.settings?.oauth?.authenticated ? `OAuth Açık (${overview?.settings?.linux_user || 'user'})` : 'OAuth Kapalı' }}
         </span>
+        <span v-if="overview?.redis?.connected" class="pill pill-green" title="Redis çoklu sohbet senkronizasyonu aktif">
+          Redis ✓
+        </span>
         <span v-if="overview?.system" class="pill">
-          RAM {{ overview.system.ram_available_mb }}MB boş
+          RAM {{ overview.system.ram_available_mb }}MB
         </span>
       </div>
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
