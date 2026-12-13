@@ -1,32 +1,47 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agy_inspector, db
+from . import agy_inspector, db, uploads
 from .agy_worker import worker_manager
 from .auth import create_access_token, require_auth, verify_password
-from .config import DEFAULT_WORKSPACE, JWT_ISSUER, LINUX_USER, get_cors_origins, validate_workspace
+from .config import DEFAULT_WORKSPACE, JWT_ISSUER, LINUX_USER, MAX_UPLOAD_MB, get_cors_origins, validate_workspace
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
 logger = logging.getLogger("agybot.api")
 
 
+async def _periodic_upload_sweeper() -> None:
+    while True:
+        await asyncio.sleep(900)
+        try:
+            uploads.sweep_expired_uploads()
+        except Exception:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init_db()
+    uploads.sweep_expired_uploads()
+    sweeper = asyncio.create_task(_periodic_upload_sweeper())
     logger.info("AGYBot backend initialized (Granian ASGI)")
-    yield
+    try:
+        yield
+    finally:
+        sweeper.cancel()
 
 
-app = FastAPI(title="AGYBot Control Panel API", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="AGYBot Control Panel API", version="1.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -59,7 +74,8 @@ class UpdateChatRequest(BaseModel):
 
 
 class SendMessageRequest(BaseModel):
-    prompt: str = Field(..., min_length=1, max_length=50000)
+    prompt: str = Field(default="", max_length=50000)
+    upload_ids: List[str] = Field(default_factory=list, max_length=20)
     model: Optional[str] = Field(default=None, max_length=120)
     effort: Optional[str] = Field(default=None, max_length=32)
     mode: Optional[str] = Field(default=None, pattern="^(accept-edits|auto|plan)$")
@@ -89,6 +105,30 @@ async def auth_me(user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any
     return {"user": user.get("sub", LINUX_USER), "exp": user.get("exp")}
 
 
+@app.post("/api/uploads")
+async def upload_temp_media(
+    file: UploadFile = File(...),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    uploads.sweep_expired_uploads()
+    meta = await uploads.save_temp_upload(file)
+    return {"upload": meta, "max_upload_mb": MAX_UPLOAD_MB}
+
+
+@app.delete("/api/uploads/{upload_id}")
+async def remove_temp_media(
+    upload_id: str,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    deleted = uploads.delete_upload(upload_id)
+    return {"deleted": deleted, "upload_id": upload_id}
+
+
+@app.get("/api/uploads/stats")
+async def temp_media_stats(_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    return uploads.get_temp_stats()
+
+
 @app.get("/api/agent/overview")
 async def agent_overview(
     workspace: Optional[str] = Query(default=None),
@@ -111,6 +151,8 @@ async def agent_overview(
         "agy_version": version,
         "workspace": ws,
         "default_workspace": DEFAULT_WORKSPACE,
+        "max_upload_mb": MAX_UPLOAD_MB,
+        "temp_uploads": uploads.get_temp_stats(),
         "settings": settings,
         "mcp_servers": mcp_plugins["mcp_servers"],
         "plugins": mcp_plugins["plugins"],
@@ -297,6 +339,13 @@ async def send_message(
     if worker_manager.get_active_run(chat_id) is not None:
         raise HTTPException(status_code=409, detail="Bu sohbette zaten çalışan bir AGY görevi var.")
 
+    resolved_atts = uploads.resolve_uploads(body.upload_ids) if body.upload_ids else []
+    prompt_text = body.prompt.strip()
+    if not prompt_text and not resolved_atts:
+        raise HTTPException(status_code=400, detail="Mesaj veya medya dosyası gerekli.")
+    if not prompt_text:
+        prompt_text = "Ekli resim/video dosyasını incele ve ayrıntılı analiz et."
+
     updates: Dict[str, Any] = {}
     if body.model is not None:
         updates["model"] = body.model.strip() or None
@@ -305,14 +354,35 @@ async def send_message(
     if body.mode is not None:
         updates["mode"] = body.mode
     if chat["title"] == "Yeni Sohbet":
-        clean_title = body.prompt.strip().splitlines()[0][:64]
-        updates["title"] = clean_title or "Yeni Sohbet"
+        clean_title = prompt_text.splitlines()[0][:64]
+        updates["title"] = clean_title or "Medya İnceleme"
     if updates:
         chat = db.update_chat(chat_id, **updates) or chat
 
-    user_msg = db.add_message(chat_id=chat_id, role="user", content=body.prompt)
+    public_atts = [
+        {
+            "id": a["id"],
+            "name": a["name"],
+            "media_type": a["media_type"],
+            "mime": a["mime"],
+            "size_bytes": a["size_bytes"],
+            "cleaned": False,
+        }
+        for a in resolved_atts
+    ]
+    user_msg = db.add_message(
+        chat_id=chat_id,
+        role="user",
+        content=prompt_text,
+        attachments=public_atts,
+    )
     try:
-        run = worker_manager.start_run(chat, body.prompt)
+        run = worker_manager.start_run(
+            chat,
+            prompt_text,
+            attachments=resolved_atts,
+            user_message_id=user_msg["id"],
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

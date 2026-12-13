@@ -10,7 +10,7 @@ fi
 
 cd "$APP_DIR/frontend"
 npm run build
-chmod -R a+rX "$APP_DIR/frontend/dist"
+chmod 0755 "$APP_DIR" "$APP_DIR/frontend" && chmod -R a+rX "$APP_DIR/frontend/dist"
 
 sudo systemctl restart agybot-backend.service
 sleep 2

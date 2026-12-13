@@ -55,6 +55,7 @@ def init_db() -> None:
                 thinking TEXT NOT NULL DEFAULT '',
                 tool_calls_json TEXT NOT NULL DEFAULT '[]',
                 steps_json TEXT NOT NULL DEFAULT '[]',
+                attachments_json TEXT NOT NULL DEFAULT '[]',
                 usage_json TEXT NOT NULL DEFAULT '{}',
                 duration_seconds REAL,
                 status TEXT NOT NULL DEFAULT 'done',
@@ -65,10 +66,11 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_chats_updated_at ON chats(updated_at DESC);
             """
         )
-        # Non-destructive migration for existing DBs without steps_json
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
         if "steps_json" not in cols:
             conn.execute("ALTER TABLE messages ADD COLUMN steps_json TEXT NOT NULL DEFAULT '[]'")
+        if "attachments_json" not in cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'")
 
 
 def _row_to_chat(row: sqlite3.Row) -> Dict[str, Any]:
@@ -99,6 +101,10 @@ def _row_to_message(row: sqlite3.Row) -> Dict[str, Any]:
     except Exception:
         steps = []
     try:
+        attachments = json.loads(row["attachments_json"] or "[]") if "attachments_json" in keys else []
+    except Exception:
+        attachments = []
+    try:
         usage = json.loads(row["usage_json"] or "{}")
     except Exception:
         usage = {}
@@ -110,6 +116,7 @@ def _row_to_message(row: sqlite3.Row) -> Dict[str, Any]:
         "thinking": row["thinking"],
         "tool_calls": tool_calls,
         "steps": steps,
+        "attachments": attachments,
         "usage": usage,
         "duration_seconds": row["duration_seconds"],
         "status": row["status"],
@@ -197,6 +204,7 @@ def add_message(
     thinking: str = "",
     tool_calls: Optional[List[Dict[str, Any]]] = None,
     steps: Optional[List[Dict[str, Any]]] = None,
+    attachments: Optional[List[Dict[str, Any]]] = None,
     usage: Optional[Dict[str, Any]] = None,
     duration_seconds: Optional[float] = None,
     status: str = "done",
@@ -205,8 +213,8 @@ def add_message(
     with get_conn() as conn:
         cur = conn.execute(
             """
-            INSERT INTO messages (chat_id, role, content, thinking, tool_calls_json, steps_json, usage_json, duration_seconds, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO messages (chat_id, role, content, thinking, tool_calls_json, steps_json, attachments_json, usage_json, duration_seconds, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chat_id,
@@ -215,6 +223,7 @@ def add_message(
                 thinking,
                 json.dumps(tool_calls or [], ensure_ascii=False),
                 json.dumps(steps or [], ensure_ascii=False),
+                json.dumps(attachments or [], ensure_ascii=False),
                 json.dumps(usage or {}, ensure_ascii=False),
                 duration_seconds,
                 status,
@@ -225,6 +234,28 @@ def add_message(
         conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (now, chat_id))
         row = conn.execute("SELECT * FROM messages WHERE id = ?", (msg_id,)).fetchone()
         return _row_to_message(row)
+
+
+def mark_message_attachments_cleaned(message_id: Optional[int]) -> None:
+    if not message_id:
+        return
+    with get_conn() as conn:
+        row = conn.execute("SELECT attachments_json FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if not row:
+            return
+        try:
+            atts = json.loads(row["attachments_json"] or "[]")
+        except Exception:
+            return
+        if not atts:
+            return
+        for a in atts:
+            if isinstance(a, dict):
+                a["cleaned"] = True
+        conn.execute(
+            "UPDATE messages SET attachments_json = ? WHERE id = ?",
+            (json.dumps(atts, ensure_ascii=False), message_id),
+        )
 
 
 def list_messages(chat_id: str) -> List[Dict[str, Any]]:

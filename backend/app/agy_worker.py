@@ -11,11 +11,10 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional, Set
 
-from . import db
-from .config import AGY_BIN, AGY_GODEBUG, BRAIN_DIR, LINUX_USER, USER_HOME
+from . import db, uploads
+from .config import AGY_BIN, AGY_GODEBUG, BRAIN_DIR, LINUX_USER, TMP_UPLOAD_DIR, USER_HOME
 
 logger = logging.getLogger("agybot.worker")
 
@@ -57,16 +56,13 @@ def _build_env(cwd: str) -> Dict[str, str]:
 
 
 def _extract_thinking_topics(text: str) -> List[str]:
-    """Extracts crisp topic headings from a thinking block."""
     if not text:
         return []
     topics: List[str] = []
-    # 1. Explicit markdown bold headings (**Topic Title**) or markdown headers (## Topic)
     for m in re.finditer(r"(?:^|\n)\s*(?:\*\*([^\n*]{4,100})\*\*|#{1,3}\s+([^\n]{4,100}))", text):
         heading = (m.group(1) or m.group(2) or "").strip().rstrip(":.")
         if heading and heading not in topics:
             topics.append(heading)
-    # 2. Fallback: extract concise first sentence(s) per paragraph if no explicit headings
     if not topics:
         for para in re.split(r"\n{2,}", text.strip()):
             first_line = para.strip().splitlines()[0].strip() if para.strip() else ""
@@ -122,6 +118,30 @@ def _truncate_str(val: Any, limit: int = 12000) -> str:
     return s
 
 
+def _fmt_bytes(size: int) -> str:
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.1f} MB"
+    if size >= 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size} B"
+
+
+def _compose_prompt_with_attachments(prompt: str, attachments: List[Dict[str, Any]]) -> str:
+    if not attachments:
+        return prompt
+    lines = [
+        "[Ekli Geçici Medya Dosyaları — Lütfen bunları read_file/view_file aracınla doğrudan incele (işlem bittiğinde sunucudan otomatik silinecek):]"
+    ]
+    for att in attachments:
+        kind = "Resim" if att.get("media_type") == "image" else "Video"
+        lines.append(
+            f"- {kind}: {att['path']} ({att.get('mime', '')}, {_fmt_bytes(int(att.get('size_bytes', 0)))})"
+        )
+    lines.append("")
+    lines.append(prompt)
+    return "\n".join(lines)
+
+
 @dataclass
 class ActiveRun:
     run_id: str
@@ -131,6 +151,8 @@ class ActiveRun:
     model: Optional[str]
     effort: Optional[str]
     mode: str
+    attachments: List[Dict[str, Any]] = field(default_factory=list)
+    user_message_id: Optional[int] = None
     started_at: str = field(default_factory=_now_iso)
     started_mono: float = field(default_factory=time.monotonic)
     agy_conversation_id: Optional[str] = None
@@ -381,7 +403,13 @@ class AGYWorkerManager:
             logger.warning("Failed to list native conversations: %s", exc)
             return []
 
-    def start_run(self, chat: Dict[str, Any], prompt: str) -> ActiveRun:
+    def start_run(
+        self,
+        chat: Dict[str, Any],
+        prompt: str,
+        attachments: Optional[List[Dict[str, Any]]] = None,
+        user_message_id: Optional[int] = None,
+    ) -> ActiveRun:
         chat_id = chat["id"]
         if self.get_active_run(chat_id) is not None:
             raise RuntimeError("Bu sohbette zaten çalışan bir AGY görevi var.")
@@ -394,6 +422,8 @@ class AGYWorkerManager:
             model=chat.get("model"),
             effort=chat.get("effort"),
             mode=chat.get("mode") or "accept-edits",
+            attachments=attachments or [],
+            user_message_id=user_message_id,
             agy_conversation_id=chat.get("agy_conversation_id"),
         )
         self._runs[chat_id] = run
@@ -454,7 +484,6 @@ class AGYWorkerManager:
             run.subscribers.discard(q)
 
     def _sync_transcript_thinking(self, run: ActiveRun, seen_steps: Set[int], min_step_index: int) -> None:
-        """Reads live thinking blocks written by agy into transcript_full.jsonl for this turn."""
         cid = run.agy_conversation_id
         if not cid:
             return
@@ -503,9 +532,37 @@ class AGYWorkerManager:
             self._sync_transcript_thinking(run, seen_steps, baseline_ref["min_step"])
             await asyncio.sleep(0.35)
 
+    def _cleanup_run_attachments(self, run: ActiveRun) -> int:
+        if not run.attachments:
+            return 0
+        ids = [str(a["id"]) for a in run.attachments if a.get("id")]
+        removed = uploads.delete_uploads(ids)
+        db.mark_message_attachments_cleaned(run.user_message_id)
+        names = ", ".join(a.get("name", "") for a in run.attachments)
+        run.upsert_step(
+            {
+                "id": "media-cleanup",
+                "step_index": 999999,
+                "kind": "init",
+                "state": "DONE",
+                "title": f"Geçici medya silindi ({removed} dosya)",
+                "detail": f"Sunucudaki geçici alandan otomatik silindi: {names}",
+            }
+        )
+        run.publish(
+            {
+                "type": "media_cleaned",
+                "message_id": run.user_message_id,
+                "upload_ids": ids,
+                "removed_count": removed,
+            }
+        )
+        return removed
+
     async def _execute_run(self, run: ActiveRun) -> None:
         agy_bin = _resolve_agy_bin()
         stdbuf_bin = shutil.which("stdbuf")
+        full_prompt = _compose_prompt_with_attachments(run.prompt, run.attachments)
 
         cmd: List[str] = []
         if stdbuf_bin:
@@ -522,19 +579,20 @@ class AGYWorkerManager:
                 "30m",
             ]
         )
+        if run.attachments:
+            cmd.extend(["--add-dir", str(TMP_UPLOAD_DIR)])
         if run.model:
             cmd.extend(["--model", run.model])
         if run.effort:
             cmd.extend(["--effort", run.effort])
         if run.agy_conversation_id:
             cmd.extend(["--conversation", run.agy_conversation_id])
-        cmd.extend(["-p", run.prompt])
+        cmd.extend(["-p", full_prompt])
 
         stderr_lines: List[str] = []
         seen_thinking_steps: Set[int] = set()
         baseline_ref = {"min_step": -1}
 
-        # If resuming an existing agy conversation, record highest existing step_index so we only show THIS turn's thinking
         if run.agy_conversation_id:
             tpath = BRAIN_DIR / run.agy_conversation_id / ".system_generated" / "logs" / "transcript_full.jsonl"
             if tpath.exists():
@@ -547,8 +605,22 @@ class AGYWorkerManager:
                     pass
 
         watcher_task: Optional[asyncio.Task[None]] = None
+        cleaned_already = False
 
         try:
+            if run.attachments:
+                names = ", ".join(f"{a['name']} ({_fmt_bytes(int(a['size_bytes']))})" for a in run.attachments)
+                run.upsert_step(
+                    {
+                        "id": "media-attach",
+                        "step_index": -2,
+                        "kind": "init",
+                        "state": "DONE",
+                        "title": f"Geçici medya eklendi ({len(run.attachments)} dosya)",
+                        "detail": names,
+                    }
+                )
+
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=run.workspace,
@@ -622,13 +694,11 @@ class AGYWorkerManager:
                     stype = su.get("step_type") or ""
                     state = su.get("state") or "ACTIVE"
 
-                    # Track user_input index as baseline for this turn
                     if stype == "user_input" and isinstance(sidx, int):
                         if sidx > baseline_ref["min_step"]:
                             baseline_ref["min_step"] = sidx
                         continue
 
-                    # 1. Direct thinking deltas (future-proof if emitted directly)
                     t_delta = su.get("thinking_delta") or su.get("thinking") or ""
                     if t_delta:
                         run.thinking += t_delta
@@ -636,7 +706,6 @@ class AGYWorkerManager:
                         run.add_topics(topics)
                         run.publish({"type": "thinking_delta", "delta": t_delta})
 
-                    # 2. Real agy 1.5.30 tool step events: step_type == "tool"
                     if stype == "tool":
                         tinfo = su.get("tool_info") or {}
                         tname = str(su.get("tool_name") or tinfo.get("name") or "tool")
@@ -663,7 +732,6 @@ class AGYWorkerManager:
                         }
                         run.upsert_step(step_obj)
 
-                        # Maintain flat tool_calls list too for backward compatibility
                         updated_flat = False
                         for tc in run.tool_calls:
                             if tc.get("step_index") == sidx and tc.get("name") == tname:
@@ -682,7 +750,6 @@ class AGYWorkerManager:
                             run.tool_calls.append(entry)
                             run.publish({"type": "tool_call", "tool_call": entry})
 
-                    # 3. Agent response / planning step
                     elif stype == "agent_response":
                         c_delta = su.get("text_delta") or ""
                         if c_delta:
@@ -694,12 +761,10 @@ class AGYWorkerManager:
                             run.usage = su["usage"]
 
                         if state == "DONE":
-                            # Pull thinking block from transcript immediately on planner step completion
                             self._sync_transcript_thinking(run, seen_thinking_steps, baseline_ref["min_step"])
                             t_toks = (su.get("usage") or {}).get("thinking_tokens")
                             dur = su.get("duration_seconds")
                             if t_toks and isinstance(sidx, int) and sidx not in seen_thinking_steps:
-                                # Fallback node if transcript didn't expose raw thinking text
                                 run.upsert_step(
                                     {
                                         "id": f"think-{sidx}",
@@ -735,9 +800,13 @@ class AGYWorkerManager:
                         run.error = str(res.get("error") or res.get("status"))
 
             rc = await proc.wait()
-            # Final transcript sync for any last thinking block
             self._sync_transcript_thinking(run, seen_thinking_steps, baseline_ref["min_step"])
             duration = round(time.monotonic() - run.started_mono, 2)
+
+            # Immediately delete temp media files right after AGY finishes evaluating!
+            if run.attachments:
+                self._cleanup_run_attachments(run)
+                cleaned_already = True
 
             if run.stop_requested:
                 run.status = "stopped"
@@ -777,6 +846,9 @@ class AGYWorkerManager:
             )
         except Exception as exc:
             logger.exception("AGY worker execution failed for chat %s", run.chat_id)
+            if run.attachments and not cleaned_already:
+                self._cleanup_run_attachments(run)
+                cleaned_already = True
             duration = round(time.monotonic() - run.started_mono, 2)
             run.status = "error"
             run.error = str(exc)
@@ -802,6 +874,11 @@ class AGYWorkerManager:
         finally:
             if watcher_task:
                 watcher_task.cancel()
+            if run.attachments and not cleaned_already:
+                try:
+                    self._cleanup_run_attachments(run)
+                except Exception:
+                    pass
             asyncio.create_task(self._evict_later(run.chat_id, run.run_id))
 
     async def _evict_later(self, chat_id: str, run_id: str) -> None:

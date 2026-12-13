@@ -102,3 +102,65 @@ export function streamChatEvents(
 
   return ctrl
 }
+
+export interface UploadProgressInfo {
+  loaded: number
+  total: number
+  percent: number
+}
+
+export function uploadTempMedia(
+  file: File,
+  onProgress?: (info: UploadProgressInfo) => void,
+): { promise: Promise<any>; abort: () => void } {
+  const xhr = new XMLHttpRequest()
+  const promise = new Promise<any>((resolve, reject) => {
+    xhr.open('POST', '/api/uploads', true)
+    const token = getToken()
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    }
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        onProgress?.({
+          loaded: ev.loaded,
+          total: ev.total,
+          percent: Math.min(100, Math.round((ev.loaded / ev.total) * 100)),
+        })
+      }
+    }
+
+    xhr.onload = () => {
+      let parsed: any = {}
+      try {
+        parsed = JSON.parse(xhr.responseText || '{}')
+      } catch {
+        parsed = {}
+      }
+      if (xhr.status === 401) {
+        setToken('')
+        unauthorizedHandler?.()
+        reject(new Error(parsed.detail || 'Oturum süresi doldu'))
+        return
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(parsed.upload)
+      } else {
+        reject(new Error(parsed.detail || `Yükleme hatası (${xhr.status})`))
+      }
+    }
+
+    xhr.onerror = () => reject(new Error('Ağ hatası nedeniyle dosya yüklenemedi'))
+    xhr.onabort = () => reject(new Error('Yükleme iptal edildi'))
+
+    const form = new FormData()
+    form.append('file', file, file.name)
+    xhr.send(form)
+  })
+
+  return {
+    promise,
+    abort: () => xhr.abort(),
+  }
+}

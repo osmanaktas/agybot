@@ -17,6 +17,7 @@ const brainFiles = ref<any[]>([])
 
 const overview = ref<any | null>(null)
 const defaultWorkspace = ref('')
+const maxUploadMb = ref(95)
 const usage = ref<any | null>(null)
 const loadingUsage = ref(false)
 const models = ref<{ id: string; label: string }[]>([])
@@ -109,6 +110,7 @@ async function loadOverview(workspace?: string) {
   ])
   overview.value = ov
   if (ov?.default_workspace) defaultWorkspace.value = ov.default_workspace
+  if (ov?.max_upload_mb) maxUploadMb.value = ov.max_upload_mb
   skills.value = sk.skills || []
   rules.value = rl.rules || []
   if (ov?.settings?.active_model) defaultModel.value = ov.settings.active_model
@@ -246,6 +248,15 @@ function attachStream(chatId: string) {
         streaming.thinking += ev.delta || ''
       } else if (ev.type === 'text_delta') {
         streaming.content += ev.delta || ''
+      } else if (ev.type === 'media_cleaned' && ev.message_id) {
+        messages.value = messages.value.map((m) =>
+          m.id === ev.message_id
+            ? {
+                ...m,
+                attachments: (m.attachments || []).map((a: any) => ({ ...a, cleaned: true })),
+              }
+            : m,
+        )
       } else if (ev.type === 'tool_call' && ev.tool_call) {
         streaming.toolCalls = [...streaming.toolCalls, ev.tool_call]
       } else if (ev.type === 'done' || ev.type === 'error') {
@@ -273,7 +284,7 @@ function attachStream(chatId: string) {
   )
 }
 
-async function sendPrompt(payload: { prompt: string; model?: string; effort?: string; mode?: string }) {
+async function sendPrompt(payload: { prompt: string; upload_ids?: string[]; model?: string; effort?: string; mode?: string }) {
   if (!activeChatId.value) return
   const chatId = activeChatId.value
   const res = await apiFetch(`/api/chats/${encodeURIComponent(chatId)}/messages`, {
@@ -286,14 +297,14 @@ async function sendPrompt(payload: { prompt: string; model?: string; effort?: st
   attachStream(chatId)
 }
 
-async function quickStart(prompt: string) {
+async function quickStart(payload: { prompt: string; upload_ids?: string[] }) {
   const res = await apiFetch('/api/chats', {
     method: 'POST',
     body: JSON.stringify({ workspace: defaultWorkspace.value || undefined }),
   })
   await loadChats()
   await selectChat(res.chat.id)
-  await sendPrompt({ prompt })
+  await sendPrompt(payload)
 }
 
 async function stopActiveRun() {
@@ -357,6 +368,7 @@ onBeforeUnmount(() => {
       :models="models"
       :default-model="defaultModel"
       :default-workspace="defaultWorkspace"
+      :max-upload-mb="maxUploadMb"
       :workspaces="overview?.workspaces || []"
       :inspector-open="inspectorOpen"
       @send="sendPrompt"

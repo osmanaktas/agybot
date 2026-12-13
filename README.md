@@ -42,6 +42,7 @@ Want a **GrokBot / OpenBot-style remote AI coding workspace** on your own domain
 
 - **Real-Time `stream-json` AGY Worker:** Streams tokens, live tool calls (`ACTIVE` → `DONE` with parameters, outputs, and duration), and thinking topic headings extracted live from `agy`'s session transcript.
 - **Interactive Execution Tree (`Show Details` / `Ctrl+O`):** Toggle compact vs. full tree view globally with `Ctrl+O` or per-message with `+` / `−` buttons directly inside chat.
+- **Multi-File Image & Video Analysis (Auto-Cleaned Temp Storage):** Upload multiple images and videos (drag & drop, picker, or clipboard paste) with real-time `0–100%` upload progress bars. Files are streamed to a temporary folder, passed to `agy` via `--add-dir`, and **automatically deleted from disk the moment `agy` finishes evaluating them** (plus a 60-minute orphan TTL sweeper).
 - **Full Session Management:** Create chats per project workspace, switch models (`agy models`) and modes (`accept-edits`, `auto`, `plan`), continue past sessions natively via `--conversation <uuid>`, import existing terminal `agy` sessions, rename, stop/abort mid-run, or delete.
 - **`.gemini` Agent, Skills & Permissions Inspector:**
   - Browse & search **all installed `SKILL.md` skills** (`~/.gemini/config/skills`, `plugins/*/skills`, `builtin/skills`, `~/.agents/skills`, workspace skills) and read full skill markdown in-panel.

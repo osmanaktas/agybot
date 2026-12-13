@@ -11,6 +11,7 @@ APP_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = APP_ROOT / ".env"
 DATA_DIR = Path(os.getenv("DATA_DIR", str(APP_ROOT / "data"))).resolve()
 DB_PATH = DATA_DIR / "agybot.db"
+TMP_UPLOAD_DIR = Path(os.getenv("TMP_UPLOAD_DIR", str(DATA_DIR / "tmp_uploads"))).resolve()
 
 load_dotenv(ENV_FILE)
 
@@ -28,6 +29,8 @@ JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "168"))
 JWT_ISSUER = os.getenv("APP_DOMAIN", "agybot")
 DEFAULT_WORKSPACE = os.getenv("DEFAULT_WORKSPACE", str(APP_ROOT))
 PORT = int(os.getenv("PORT", "8190"))
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "95"))
+TMP_UPLOAD_TTL_MINUTES = int(os.getenv("TMP_UPLOAD_TTL_MINUTES", "60"))
 
 
 def get_cors_origins() -> List[str]:
