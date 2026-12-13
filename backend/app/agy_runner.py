@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-from . import db, redis_bus, uploads
+from . import db, redis_bus, sudo_vault, uploads
 from .config import (
     AGY_BIN,
     AGY_GODEBUG,
@@ -31,6 +31,7 @@ from .config import (
     LINUX_USER,
     MAX_CONCURRENT_RUNS,
     MIN_AVAILABLE_MB_FOR_PARALLEL,
+    SUDO_BIN_DIR,
     TMP_UPLOAD_DIR,
     USER_HOME,
 )
@@ -58,18 +59,32 @@ def _resolve_agy_bin() -> str:
 def _build_env(cwd: str) -> Dict[str, str]:
     env = os.environ.copy()
     home = str(USER_HOME)
+    try:
+        sudo_vault.ensure_sudo_helpers()
+    except Exception:
+        pass
     extra_paths = [
+        str(SUDO_BIN_DIR),
         f"{home}/.local/bin",
         f"{home}/.gemini/antigravity-cli/bin",
         "/usr/local/bin",
         "/usr/bin",
         "/bin",
     ]
-    env["PATH"] = ":".join(extra_paths) + ":" + env.get("PATH", "")
+    existing_parts = [p for p in env.get("PATH", "").split(":") if p]
+    merged_paths: List[str] = []
+    for p in extra_paths + existing_parts:
+        if p not in merged_paths:
+            merged_paths.append(p)
+    env["PATH"] = ":".join(merged_paths)
     env["HOME"] = home
     env["USER"] = LINUX_USER
     env["WORKSPACE_DIR"] = cwd
     env["PYTHONUNBUFFERED"] = "1"
+    if sudo_vault.has_sudo_password():
+        env["SUDO_ASKPASS"] = str(sudo_vault.ASKPASS_SCRIPT)
+    else:
+        env.pop("SUDO_ASKPASS", None)
     if AGY_GODEBUG:
         env["GODEBUG"] = AGY_GODEBUG
     return env

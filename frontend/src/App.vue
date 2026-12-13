@@ -7,6 +7,7 @@ import ChatSidebar from './components/ChatSidebar.vue'
 import ChatView from './components/ChatView.vue'
 import ChatsPage from './components/ChatsPage.vue'
 import AgentInspector from './components/AgentInspector.vue'
+import SudoVaultModal from './components/SudoVaultModal.vue'
 
 const { t } = useI18n()
 const authenticated = ref(false)
@@ -33,6 +34,13 @@ const loadingNative = ref(false)
 
 const sidebarOpen = ref(false)
 const inspectorOpen = ref(window.innerWidth > 1280)
+const sudoModalOpen = ref(false)
+
+function handleSudoUpdated(st: any) {
+  if (overview.value) {
+    overview.value = { ...overview.value, sudo_vault: st }
+  }
+}
 
 const streaming = reactive({
   active: false,
@@ -523,6 +531,7 @@ onBeforeUnmount(() => {
       :max-upload-mb="maxUploadMb"
       :workspaces="overview?.workspaces || []"
       :inspector-open="inspectorOpen"
+      :sudo-configured="Boolean(overview?.sudo_vault?.configured)"
       @send="sendPrompt"
       @stop="stopActiveRun"
       @update-chat="updateActiveChat"
@@ -530,6 +539,7 @@ onBeforeUnmount(() => {
       @toggle-sidebar="sidebarOpen = !sidebarOpen"
       @toggle-inspector="inspectorOpen = !inspectorOpen"
       @open-chats-page="openChatsPage"
+      @open-sudo-vault="sudoModalOpen = true"
       @quick-start="quickStart"
     />
 
@@ -545,6 +555,14 @@ onBeforeUnmount(() => {
       @close="inspectorOpen = false"
       @refresh-overview="loadOverview(activeChat?.workspace)"
       @refresh-usage="loadUsage(true)"
+      @open-sudo-vault="sudoModalOpen = true"
+    />
+
+    <SudoVaultModal
+      :open="sudoModalOpen"
+      :initial-status="overview?.sudo_vault || null"
+      @close="sudoModalOpen = false"
+      @updated="handleSudoUpdated"
     />
   </div>
 </template>

@@ -10,6 +10,7 @@ AGYBot is an unofficial, self-hosted web bot & control panel for Google Antigrav
 - `backend/app/redis_bus.py` — Redis connection helpers, PID liveness checks, and Pub/Sub channel helpers.
 - `backend/app/agy_inspector.py` — Read-only inspector for `~/.gemini` skills, rules, MCP servers, plugins, permissions, and `AGENTS.md` project workspaces.
 - `backend/app/uploads.py` — Chunked temporary image/video uploader with immediate post-evaluation deletion and TTL orphan sweeper.
+- `backend/app/sudo_vault.py` — AES-256-GCM encrypted sudo password vault (`data/sudo_vault.enc`, `0600`) with transparent root-verified `SUDO_ASKPASS` wrapper (`data/sudo_bin/`) for automatic `sudo` inside AGY sessions.
 - `frontend/` — Vue 3 + Vite SPA (`npm run build` outputs `frontend/dist`).
 
 ## Operational Rules

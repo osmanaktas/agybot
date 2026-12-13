@@ -24,7 +24,7 @@ const emit = defineEmits<{
   (e: 'import-native', conv: any): void
 }>()
 
-const { locale, t, setLocale, getDateLocale } = useI18n()
+const { t, getDateLocale } = useI18n()
 
 const activeTab = ref<'panel' | 'terminal'>('panel')
 const query = ref('')
@@ -138,10 +138,6 @@ function confirmDelete(chat: any) {
       </div>
 
       <div class="topbar-right">
-        <div class="lang-seg hide-xs">
-          <button type="button" class="lang-seg-btn" :class="{ active: locale === 'tr' }" @click="setLocale('tr')">TR</button>
-          <button type="button" class="lang-seg-btn" :class="{ active: locale === 'en' }" @click="setLocale('en')">EN</button>
-        </div>
         <FontScaleControl compact />
         <button class="btn btn-primary" @click="emit('create', createWs || defaultWorkspace)">
           {{ t.chatsPage.newChat }}

@@ -1,17 +1,11 @@
 import { computed, ref } from 'vue'
 
 export type Locale = 'tr' | 'en'
+export type LocalePreference = 'auto' | Locale
 
 const STORAGE_KEY = 'agybot_locale'
 
-function detectBrowserLocale(): Locale {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved === 'tr' || saved === 'en') return saved
-  } catch {
-    // ignore storage errors
-  }
-
+function detectSystemLocale(): Locale {
   try {
     const langs: string[] = []
     if (Array.isArray(navigator.languages) && navigator.languages.length) {
@@ -29,13 +23,30 @@ function detectBrowserLocale(): Locale {
   return 'en'
 }
 
-const locale = ref<Locale>(detectBrowserLocale())
-
-export function setLocale(next: Locale) {
-  locale.value = next
+function readSavedPreference(): LocalePreference {
   try {
-    document.documentElement.lang = next
-    localStorage.setItem(STORAGE_KEY, next)
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved === 'tr' || saved === 'en') return saved
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto'
+}
+
+const localePreference = ref<LocalePreference>(readSavedPreference())
+const locale = computed<Locale>(() =>
+  localePreference.value === 'auto' ? detectSystemLocale() : localePreference.value,
+)
+
+export function setLocale(next: LocalePreference) {
+  localePreference.value = next
+  try {
+    if (next === 'auto') {
+      localStorage.removeItem(STORAGE_KEY)
+    } else {
+      localStorage.setItem(STORAGE_KEY, next)
+    }
+    document.documentElement.lang = locale.value
   } catch {
     // ignore
   }
@@ -71,6 +82,11 @@ const messages = {
       menu: 'Menü',
       logout: 'Çıkış',
       language: 'Dil',
+      auto: 'Otomatik',
+      configured: 'Aktif',
+      notConfigured: 'Kapalı',
+      manage: 'Yönet',
+      cancel: 'Vazgeç',
     },
     font: {
       ariaLabel: 'Yazı boyutu',
@@ -151,6 +167,10 @@ const messages = {
       agentPanel: 'Ajan, Skills & Kota Paneli',
       recentChatsPage: 'Son Sohbetler Sayfası',
       sessionId: 'AGY Oturum ID',
+      sudoVault: 'Sudo Kasası',
+      advancedSettings: 'Gelişmiş',
+      interfaceLanguage: 'Arayüz Dili',
+      languageAutoHint: 'Varsayılan olarak tarayıcı dili otomatik seçilir.',
       deleteThisChat: 'Bu Sohbeti Sil',
       confirmDelete: (title: string) => `"${title}" sohbetini silmek istediğinize emin misiniz?`,
       emptyTitle: 'AGYBot',
@@ -243,6 +263,46 @@ const messages = {
       noRules: 'Kural dosyası bulunamadı.',
       mcpServers: 'MCP Sunucuları',
       installedPlugins: 'Kurulu Eklentiler',
+      sudoTitle: 'Otomatik Sudo Kasası',
+      sudoStatus: 'Durum',
+      sudoConfigured: 'Şifreli & Aktif',
+      sudoNotConfigured: 'Yapılandırılmadı',
+      sudoManage: 'Sudo Kasasını Yönet',
+    },
+    sudo: {
+      title: 'Güvenli Sudo Kasası',
+      subtitle: 'AGY oturumlarında sudo gerektiren komutlar çalıştırıldığında şifre güvenli kasadan otomatik iletilir.',
+      linuxUser: 'Linux Kullanıcısı',
+      statusLabel: 'Kasa Durumu',
+      statusActive: 'Şifreli & Aktif',
+      statusInactive: 'Yapılandırılmadı',
+      statusCorrupted: 'Yeniden Girilmeli',
+      encryptionLabel: 'Şifreleme',
+      updatedAt: 'Son Güncelleme',
+      inputLabel: 'Sudo Şifresi',
+      inputLabelUpdate: 'Yeni Sudo Şifresi (Güncelle)',
+      inputPlaceholder: 'Linux kullanıcı sudo şifrenizi girin',
+      showPassword: 'Şifreyi göster',
+      hidePassword: 'Şifreyi gizle',
+      saveAndVerify: 'Doğrula ve Kaydet',
+      saving: 'Doğrulanıyor...',
+      testBtn: 'Sudo Test Et',
+      testing: 'Test ediliyor...',
+      removeBtn: 'Kasayı Temizle',
+      removing: 'Siliniyor...',
+      confirmRemove: 'Kayıtlı sudo şifresi güvenli biçimde silinsin mi?',
+      savedOk: 'Sudo şifresi doğrulandı ve AES-256-GCM ile şifrelenerek kaydedildi.',
+      testOk: 'Otomatik sudo kimlik doğrulaması başarılı ✓',
+      removedOk: 'Sudo şifresi diskten güvenli biçimde silindi.',
+      errAuthFailed: 'Sudo şifresi doğrulanamadı. Lütfen Linux kullanıcı şifrenizi kontrol edin.',
+      errTimeout: 'Sudo doğrulaması zaman aşımına uğradı.',
+      errGeneric: 'İşlem tamamlanamadı.',
+      securityNotesTitle: 'Güvenlik Korumaları',
+      securityNotes: [
+        'Şifre yalnızca yerel diskte AES-256-GCM ile şifreli (0600) saklanır; tarayıcıya asla geri gönderilmez.',
+        'Ortam değişkenlerine (env/printenv), loglara veya sohbet geçmişine kesinlikle yazılmaz.',
+        'Askpass yardımcısı şifreyi yalnızca root (UID 0) sudo sürecine doğrudan boru üzerinden iletir.',
+      ],
     },
   },
   en: {
@@ -262,6 +322,11 @@ const messages = {
       menu: 'Menu',
       logout: 'Sign Out',
       language: 'Language',
+      auto: 'Auto',
+      configured: 'Active',
+      notConfigured: 'Off',
+      manage: 'Manage',
+      cancel: 'Cancel',
     },
     font: {
       ariaLabel: 'Font size',
@@ -342,6 +407,10 @@ const messages = {
       agentPanel: 'Agent, Skills & Quota Panel',
       recentChatsPage: 'Recent Chats Page',
       sessionId: 'AGY Session ID',
+      sudoVault: 'Sudo Vault',
+      advancedSettings: 'Advanced',
+      interfaceLanguage: 'Interface Language',
+      languageAutoHint: 'Browser language is detected automatically by default.',
       deleteThisChat: 'Delete This Chat',
       confirmDelete: (title: string) => `Are you sure you want to delete "${title}"?`,
       emptyTitle: 'AGYBot',
@@ -434,6 +503,46 @@ const messages = {
       noRules: 'No rule files found.',
       mcpServers: 'MCP Servers',
       installedPlugins: 'Installed Plugins',
+      sudoTitle: 'Automatic Sudo Vault',
+      sudoStatus: 'Status',
+      sudoConfigured: 'Encrypted & Active',
+      sudoNotConfigured: 'Not Configured',
+      sudoManage: 'Manage Sudo Vault',
+    },
+    sudo: {
+      title: 'Secure Sudo Vault',
+      subtitle: 'Automatically and securely authenticates sudo commands executed inside AGY sessions.',
+      linuxUser: 'Linux User',
+      statusLabel: 'Vault Status',
+      statusActive: 'Encrypted & Active',
+      statusInactive: 'Not Configured',
+      statusCorrupted: 'Re-entry Required',
+      encryptionLabel: 'Encryption',
+      updatedAt: 'Last Updated',
+      inputLabel: 'Sudo Password',
+      inputLabelUpdate: 'New Sudo Password (Update)',
+      inputPlaceholder: 'Enter your Linux user sudo password',
+      showPassword: 'Show password',
+      hidePassword: 'Hide password',
+      saveAndVerify: 'Verify & Save',
+      saving: 'Verifying...',
+      testBtn: 'Test Sudo',
+      testing: 'Testing...',
+      removeBtn: 'Clear Vault',
+      removing: 'Removing...',
+      confirmRemove: 'Securely wipe and remove the stored sudo password?',
+      savedOk: 'Sudo password verified and encrypted with AES-256-GCM.',
+      testOk: 'Automatic sudo authentication succeeded ✓',
+      removedOk: 'Sudo password securely wiped from disk.',
+      errAuthFailed: 'Sudo password verification failed. Please check your Linux user password.',
+      errTimeout: 'Sudo verification timed out.',
+      errGeneric: 'Operation failed.',
+      securityNotesTitle: 'Security Safeguards',
+      securityNotes: [
+        'Encrypted at rest with AES-256-GCM (0600 permissions); never returned to the browser.',
+        'Never exposed in environment variables (env/printenv), logs, or chat transcripts.',
+        'The askpass helper only releases credentials directly to a UID 0 root sudo parent process.',
+      ],
     },
   },
 } as const
@@ -442,6 +551,7 @@ export function useI18n() {
   const t = computed(() => messages[locale.value])
   return {
     locale,
+    localePreference,
     t,
     setLocale,
     getDateLocale,

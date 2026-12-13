@@ -45,6 +45,7 @@ const props = defineProps<{
   maxUploadMb: number
   workspaces: any[]
   inspectorOpen: boolean
+  sudoConfigured?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -55,10 +56,11 @@ const emit = defineEmits<{
   (e: 'toggle-sidebar'): void
   (e: 'toggle-inspector'): void
   (e: 'open-chats-page'): void
+  (e: 'open-sudo-vault'): void
   (e: 'quick-start', payload: { prompt: string; upload_ids?: string[] }): void
 }>()
 
-const { locale, t, setLocale } = useI18n()
+const { localePreference, t, setLocale } = useI18n()
 
 const draft = ref('')
 const scrollEl = ref<HTMLElement | null>(null)
@@ -66,6 +68,11 @@ const textareaEl = ref<HTMLTextAreaElement | null>(null)
 const fileInputEl = ref<HTMLInputElement | null>(null)
 const settingsMenuRef = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
+const advancedOpen = ref(false)
+
+watch(settingsOpen, (open) => {
+  if (!open) advancedOpen.value = false
+})
 const copiedConvId = ref(false)
 const globalDetailOpen = ref(false)
 const isDragging = ref(false)
@@ -477,28 +484,6 @@ function confirmDeleteActive() {
               <div class="dropdown-section-title">{{ t.chat.appearanceAndFlow }}</div>
 
               <div class="dropdown-row">
-                <span class="dropdown-row-label">{{ t.common.language }}</span>
-                <div class="lang-seg">
-                  <button
-                    type="button"
-                    class="lang-seg-btn"
-                    :class="{ active: locale === 'tr' }"
-                    @click="setLocale('tr')"
-                  >
-                    Türkçe
-                  </button>
-                  <button
-                    type="button"
-                    class="lang-seg-btn"
-                    :class="{ active: locale === 'en' }"
-                    @click="setLocale('en')"
-                  >
-                    English
-                  </button>
-                </div>
-              </div>
-
-              <div class="dropdown-row">
                 <span class="dropdown-row-label">{{ t.font.label }}</span>
                 <FontScaleControl />
               </div>
@@ -539,6 +524,17 @@ function confirmDeleteActive() {
               </button>
 
               <button
+                type="button"
+                class="dropdown-action"
+                @click="emit('open-sudo-vault'); settingsOpen = false"
+              >
+                <span>🔐 {{ t.chat.sudoVault }}</span>
+                <span class="pill pill-xs" :class="sudoConfigured ? 'pill-green' : ''">
+                  {{ sudoConfigured ? t.common.configured : t.common.notConfigured }}
+                </span>
+              </button>
+
+              <button
                 v-if="chat?.agy_conversation_id"
                 type="button"
                 class="dropdown-action"
@@ -550,6 +546,51 @@ function confirmDeleteActive() {
                   {{ copiedConvId ? t.common.copied : chat.agy_conversation_id.slice(0, 8) }}
                 </span>
               </button>
+            </div>
+
+            <div class="dropdown-section dropdown-advanced-section">
+              <button
+                type="button"
+                class="dropdown-disclosure-btn"
+                :aria-expanded="advancedOpen"
+                @click="advancedOpen = !advancedOpen"
+              >
+                <span>{{ t.chat.advancedSettings }}</span>
+                <span class="caret">{{ advancedOpen ? '▴' : '▸' }}</span>
+              </button>
+
+              <div v-if="advancedOpen" class="dropdown-advanced-body">
+                <div class="dropdown-row">
+                  <span class="dropdown-row-label">{{ t.chat.interfaceLanguage }}</span>
+                  <div class="lang-seg">
+                    <button
+                      type="button"
+                      class="lang-seg-btn"
+                      :class="{ active: localePreference === 'auto' }"
+                      @click="setLocale('auto')"
+                    >
+                      {{ t.common.auto }}
+                    </button>
+                    <button
+                      type="button"
+                      class="lang-seg-btn"
+                      :class="{ active: localePreference === 'tr' }"
+                      @click="setLocale('tr')"
+                    >
+                      TR
+                    </button>
+                    <button
+                      type="button"
+                      class="lang-seg-btn"
+                      :class="{ active: localePreference === 'en' }"
+                      @click="setLocale('en')"
+                    >
+                      EN
+                    </button>
+                  </div>
+                </div>
+                <div class="dropdown-subhint">{{ t.chat.languageAutoHint }}</div>
+              </div>
             </div>
 
             <div v-if="chat" class="dropdown-section dropdown-danger-zone">

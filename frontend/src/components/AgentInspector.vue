@@ -18,6 +18,7 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'refresh-overview'): void
   (e: 'refresh-usage'): void
+  (e: 'open-sudo-vault'): void
 }>()
 
 const { t, getDateLocale } = useI18n()
@@ -215,6 +216,27 @@ function fmtReset(iso: string): string {
       </template>
 
       <template v-else-if="tab === 'permissions'">
+        <div class="info-card">
+          <h4>
+            <span>🔐 {{ t.inspector.sudoTitle }}</span>
+            <span class="pill" :class="overview?.sudo_vault?.configured ? 'pill-green' : ''">
+              {{ overview?.sudo_vault?.configured ? t.inspector.sudoConfigured : t.inspector.sudoNotConfigured }}
+            </span>
+          </h4>
+          <div class="kv-row">
+            <span class="kv-k">{{ t.inspector.linuxUser }}</span>
+            <span class="kv-v">{{ overview?.sudo_vault?.linux_user || overview?.settings?.linux_user || '-' }}</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs"
+            style="margin-top: 4px; width: 100%; justify-content: center;"
+            @click="emit('open-sudo-vault')"
+          >
+            🔐 {{ t.inspector.sudoManage }}
+          </button>
+        </div>
+
         <div class="info-card">
           <h4><span>{{ t.inspector.permissionsTitle }}</span></h4>
           <div class="kv-row">

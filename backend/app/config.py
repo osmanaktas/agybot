@@ -13,6 +13,9 @@ DATA_DIR = Path(os.getenv("DATA_DIR", str(APP_ROOT / "data"))).resolve()
 DB_PATH = DATA_DIR / "agybot.db"
 TMP_UPLOAD_DIR = Path(os.getenv("TMP_UPLOAD_DIR", str(DATA_DIR / "tmp_uploads"))).resolve()
 RUNNER_LOGS_DIR = DATA_DIR / "runner_logs"
+SUDO_BIN_DIR = DATA_DIR / "sudo_bin"
+SUDO_VAULT_FILE = DATA_DIR / "sudo_vault.enc"
+SUDO_VAULT_KEY_FILE = DATA_DIR / ".vault_key"
 
 load_dotenv(ENV_FILE)
 

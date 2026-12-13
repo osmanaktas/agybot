@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agy_inspector, db, redis_bus, uploads
+from . import agy_inspector, db, redis_bus, sudo_vault, uploads
 from .agy_worker import worker_manager
 from .auth import create_access_token, require_auth, verify_password
 from .config import DEFAULT_WORKSPACE, JWT_ISSUER, LINUX_USER, MAX_CONCURRENT_RUNS, MAX_UPLOAD_MB, get_cors_origins, validate_workspace
@@ -33,6 +33,10 @@ async def _periodic_upload_sweeper() -> None:
 async def lifespan(_app: FastAPI):
     db.init_db()
     uploads.sweep_expired_uploads()
+    try:
+        sudo_vault.ensure_sudo_helpers()
+    except Exception as exc:
+        logger.warning("Failed to initialize sudo helper scripts: %s", exc)
     sweeper = asyncio.create_task(_periodic_upload_sweeper())
     logger.info("AGYBot backend initialized (Granian ASGI)")
     try:
@@ -41,7 +45,7 @@ async def lifespan(_app: FastAPI):
         sweeper.cancel()
 
 
-app = FastAPI(title="AGYBot Control Panel API", version="1.6.0", lifespan=lifespan)
+app = FastAPI(title="AGYBot Control Panel API", version="1.7.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -54,6 +58,11 @@ app.add_middleware(
 
 class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
+
+
+class SudoPasswordRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=512)
+    verify: bool = Field(default=True)
 
 
 class CreateChatRequest(BaseModel):
@@ -124,6 +133,36 @@ async def auth_me(user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any
     return {"user": user.get("sub", LINUX_USER), "exp": user.get("exp")}
 
 
+@app.get("/api/security/sudo")
+async def get_sudo_vault_status(_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    return {"sudo_vault": sudo_vault.get_status()}
+
+
+@app.post("/api/security/sudo")
+async def save_sudo_vault_password(
+    body: SudoPasswordRequest,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    try:
+        st = await asyncio.to_thread(sudo_vault.save_sudo_password, body.password, body.verify)
+    except ValueError as exc:
+        code = str(exc)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=code) from exc
+    return {"saved": True, "sudo_vault": st}
+
+
+@app.post("/api/security/sudo/test")
+async def test_sudo_vault_password(_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    ok, reason = await asyncio.to_thread(sudo_vault.test_stored_password)
+    return {"ok": ok, "reason": reason, "sudo_vault": sudo_vault.get_status()}
+
+
+@app.delete("/api/security/sudo")
+async def delete_sudo_vault_password(_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    st = await asyncio.to_thread(sudo_vault.delete_sudo_password)
+    return {"deleted": True, "sudo_vault": st}
+
+
 @app.post("/api/uploads")
 async def upload_temp_media(
     file: UploadFile = File(...),
@@ -173,6 +212,7 @@ async def agent_overview(
         "max_upload_mb": MAX_UPLOAD_MB,
         "max_concurrent_runs": MAX_CONCURRENT_RUNS,
         "redis": redis_bus.check_redis_health(),
+        "sudo_vault": sudo_vault.get_status(),
         "temp_uploads": uploads.get_temp_stats(),
         "settings": settings,
         "mcp_servers": mcp_plugins["mcp_servers"],
