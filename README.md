@@ -41,7 +41,7 @@ Want a **GrokBot / OpenBot-style remote AI coding workspace** on your own domain
 ## Features
 
 - **Real-Time `stream-json` AGY Worker:** Streams tokens, live tool calls (`ACTIVE` → `DONE` with parameters, outputs, and duration), and thinking topic headings extracted live from `agy`'s session transcript.
-- **Interactive Execution Tree (`Detayı Göster` / `Ctrl+O`):** Toggle compact vs. full tree view globally with `Ctrl+O` or per-message with `+` / `−` buttons directly inside chat.
+- **Interactive Execution Tree (`Show Details` / `Ctrl+O`):** Toggle compact vs. full tree view globally with `Ctrl+O` or per-message with `+` / `−` buttons directly inside chat.
 - **Full Session Management:** Create chats per project workspace, switch models (`agy models`) and modes (`accept-edits`, `auto`, `plan`), continue past sessions natively via `--conversation <uuid>`, import existing terminal `agy` sessions, rename, stop/abort mid-run, or delete.
 - **`.gemini` Agent, Skills & Permissions Inspector:**
   - Browse & search **all installed `SKILL.md` skills** (`~/.gemini/config/skills`, `plugins/*/skills`, `builtin/skills`, `~/.agents/skills`, workspace skills) and read full skill markdown in-panel.
@@ -230,7 +230,7 @@ After code updates, simply run `./restart.sh` to rebuild the Vue bundle and rest
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl + O` | Toggle **Detayı Göster / Detayı Gizle** (expand/collapse execution trees across chat) |
+| `Ctrl + O` | Toggle **Show / Hide Details** (expand/collapse execution trees across chat) |
 | `Enter` | Send prompt |
 | `Shift + Enter` | Insert newline |
 
@@ -241,12 +241,6 @@ After code updates, simply run `./restart.sh` to rebuild the Vue bundle and rest
 - **Single-User Interactive Use:** Your personal Google AI Pro/Ultra subscription via `agy` is intended for single-user interactive sessions. Do not share your panel password or pool personal accounts across multiple people.
 - **Tool Permissions:** AGYBot runs `agy` with `--dangerously-skip-permissions` so you can code remotely without terminal prompts. Protect your panel with a strong `ADMIN_PASSWORD` (and optionally Cloudflare Access Zero Trust) and keep git backups of your projects.
 - **No Secret Leakage:** The Agent Inspector automatically masks sensitive environment variables in MCP configs and never exposes raw OAuth token contents.
-
----
-
-## Türkçe Kısa Özet
-
-**AGYBot**, Google Antigravity CLI (`agy`) için geliştirilmiş **resmi olmayan, %100 ücretsiz (GPL-3.0)**, kendi sunucunuzda ve kendi alan adınızda çalıştırabileceğiniz hafif web bot ve yönetim panelidir. Mevcut açık `agy` oturumunuzu doğrudan kullanır; telefon veya bilgisayardan canlı düşünme konu başlıkları, `+`/`-` açılır-kapanır adım ağacı (`Ctrl+O`), `.gemini` SKILL/MCP/yetki denetçisi ve 0 token canlı kota takibi sunar. Kurulum için `.env.example` dosyasını `.env` olarak kopyalayıp doldurmanız yeterlidir.
 
 ---
 
