@@ -1,0 +1,354 @@
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from typing import Any, Dict, Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from . import agy_inspector, db
+from .agy_worker import worker_manager
+from .auth import create_access_token, require_auth, verify_password
+from .config import DEFAULT_WORKSPACE, JWT_ISSUER, LINUX_USER, get_cors_origins, validate_workspace
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+logger = logging.getLogger("agybot.api")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    db.init_db()
+    logger.info("AGYBot backend initialized (Granian ASGI)")
+    yield
+
+
+app = FastAPI(title="AGYBot Control Panel API", version="1.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_cors_origins(),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class CreateChatRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=160)
+    workspace: Optional[str] = Field(default=None, max_length=300)
+    model: Optional[str] = Field(default=None, max_length=120)
+    effort: Optional[str] = Field(default=None, max_length=32)
+    mode: str = Field(default="accept-edits", pattern="^(accept-edits|auto|plan)$")
+    agy_conversation_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class UpdateChatRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=160)
+    workspace: Optional[str] = Field(default=None, max_length=300)
+    model: Optional[str] = Field(default=None, max_length=120)
+    effort: Optional[str] = Field(default=None, max_length=32)
+    mode: Optional[str] = Field(default=None, pattern="^(accept-edits|auto|plan)$")
+
+
+class SendMessageRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=50000)
+    model: Optional[str] = Field(default=None, max_length=120)
+    effort: Optional[str] = Field(default=None, max_length=32)
+    mode: Optional[str] = Field(default=None, pattern="^(accept-edits|auto|plan)$")
+
+
+@app.get("/health")
+@app.get("/api/health")
+async def health() -> Dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": JWT_ISSUER,
+        "engine": "granian-rust-asgi",
+        "active_runs": len(worker_manager.list_active_runs()),
+    }
+
+
+@app.post("/api/auth/login")
+async def login(body: LoginRequest) -> Dict[str, Any]:
+    if not verify_password(body.password):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Şifre hatalı.")
+    token, expires_at = create_access_token(LINUX_USER)
+    return {"token": token, "expires_at": expires_at, "user": LINUX_USER}
+
+
+@app.get("/api/auth/me")
+async def auth_me(user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    return {"user": user.get("sub", LINUX_USER), "exp": user.get("exp")}
+
+
+@app.get("/api/agent/overview")
+async def agent_overview(
+    workspace: Optional[str] = Query(default=None),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    try:
+        ws = validate_workspace(workspace or DEFAULT_WORKSPACE)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    version = await worker_manager.get_version()
+    settings = agy_inspector.get_agy_settings_and_auth()
+    mcp_plugins = agy_inspector.get_mcp_and_plugins()
+    skills = agy_inspector.list_skills(ws)
+    rules = agy_inspector.list_instructions_and_rules(ws)
+    metrics = agy_inspector.get_system_metrics()
+    workspaces = agy_inspector.list_workspaces()
+
+    return {
+        "agy_version": version,
+        "workspace": ws,
+        "default_workspace": DEFAULT_WORKSPACE,
+        "settings": settings,
+        "mcp_servers": mcp_plugins["mcp_servers"],
+        "plugins": mcp_plugins["plugins"],
+        "cached_mcp_tools": mcp_plugins["cached_mcp_tools"],
+        "skills_count": len(skills),
+        "rules_count": len(rules),
+        "system": metrics,
+        "active_runs": worker_manager.list_active_runs(),
+        "workspaces": workspaces,
+    }
+
+
+@app.get("/api/agent/usage")
+async def agent_usage(
+    refresh: bool = Query(default=False),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    return await worker_manager.get_usage(refresh=refresh)
+
+
+@app.get("/api/agent/models")
+async def agent_models(
+    refresh: bool = Query(default=False),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    models = await worker_manager.get_models(refresh=refresh)
+    settings = agy_inspector.get_agy_settings_and_auth()
+    return {"models": models, "active_model": settings["active_model"]}
+
+
+@app.get("/api/agent/skills")
+async def agent_skills(
+    workspace: Optional[str] = Query(default=None),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    try:
+        ws = validate_workspace(workspace or DEFAULT_WORKSPACE)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    skills = agy_inspector.list_skills(ws)
+    return {"workspace": ws, "count": len(skills), "skills": skills}
+
+
+@app.get("/api/agent/skills/{skill_id}")
+async def agent_skill_detail(
+    skill_id: str,
+    workspace: Optional[str] = Query(default=None),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    try:
+        ws = validate_workspace(workspace or DEFAULT_WORKSPACE)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    skill = agy_inspector.read_skill_by_id(skill_id, ws)
+    if not skill:
+        raise HTTPException(status_code=404, detail="Skill bulunamadı.")
+    return skill
+
+
+@app.get("/api/agent/rules")
+async def agent_rules(
+    workspace: Optional[str] = Query(default=None),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    try:
+        ws = validate_workspace(workspace or DEFAULT_WORKSPACE)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    rules = agy_inspector.list_instructions_and_rules(ws)
+    return {"workspace": ws, "count": len(rules), "rules": rules}
+
+
+@app.get("/api/agent/native-conversations")
+async def agent_native_conversations(
+    limit: int = Query(default=30, ge=1, le=100),
+    include_auto: bool = Query(default=False),
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    items = await worker_manager.list_native_conversations(limit=limit, include_auto=include_auto)
+    return {"count": len(items), "conversations": items}
+
+
+@app.get("/api/chats")
+async def list_chats(_user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    chats = db.list_chats()
+    for c in chats:
+        run = worker_manager.get_active_run(c["id"])
+        c["is_running"] = run is not None
+    return {"chats": chats}
+
+
+@app.post("/api/chats")
+async def create_chat(
+    body: CreateChatRequest,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    try:
+        ws = validate_workspace(body.workspace or DEFAULT_WORKSPACE)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    chat = db.create_chat(
+        title=body.title,
+        workspace=ws,
+        model=body.model,
+        effort=body.effort,
+        mode=body.mode,
+        agy_conversation_id=body.agy_conversation_id,
+    )
+    chat["is_running"] = False
+    return {"chat": chat}
+
+
+@app.get("/api/chats/{chat_id}")
+async def get_chat(
+    chat_id: str,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+    messages = db.list_messages(chat_id)
+    run = worker_manager.get_active_run(chat_id)
+    chat["is_running"] = run is not None
+    brain_files = agy_inspector.list_brain_files(chat.get("agy_conversation_id"))
+    return {
+        "chat": chat,
+        "messages": messages,
+        "active_run": run.snapshot() if run else None,
+        "brain_files": brain_files,
+    }
+
+
+@app.patch("/api/chats/{chat_id}")
+async def patch_chat(
+    chat_id: str,
+    body: UpdateChatRequest,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+    updates: Dict[str, Any] = {}
+    if body.title is not None:
+        updates["title"] = body.title.strip() or chat["title"]
+    if body.workspace is not None:
+        try:
+            updates["workspace"] = validate_workspace(body.workspace)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if body.model is not None:
+        updates["model"] = body.model.strip() or None
+    if body.effort is not None:
+        updates["effort"] = body.effort.strip() or None
+    if body.mode is not None:
+        updates["mode"] = body.mode
+    updated = db.update_chat(chat_id, **updates)
+    if updated:
+        updated["is_running"] = worker_manager.get_active_run(chat_id) is not None
+    return {"chat": updated}
+
+
+@app.delete("/api/chats/{chat_id}")
+async def delete_chat(
+    chat_id: str,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+    await worker_manager.stop_run(chat_id)
+    db.delete_chat(chat_id)
+    return {"deleted": True, "chat_id": chat_id}
+
+
+@app.post("/api/chats/{chat_id}/messages")
+async def send_message(
+    chat_id: str,
+    body: SendMessageRequest,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+    if worker_manager.get_active_run(chat_id) is not None:
+        raise HTTPException(status_code=409, detail="Bu sohbette zaten çalışan bir AGY görevi var.")
+
+    updates: Dict[str, Any] = {}
+    if body.model is not None:
+        updates["model"] = body.model.strip() or None
+    if body.effort is not None:
+        updates["effort"] = body.effort.strip() or None
+    if body.mode is not None:
+        updates["mode"] = body.mode
+    if chat["title"] == "Yeni Sohbet":
+        clean_title = body.prompt.strip().splitlines()[0][:64]
+        updates["title"] = clean_title or "Yeni Sohbet"
+    if updates:
+        chat = db.update_chat(chat_id, **updates) or chat
+
+    user_msg = db.add_message(chat_id=chat_id, role="user", content=body.prompt)
+    try:
+        run = worker_manager.start_run(chat, body.prompt)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    chat["is_running"] = True
+    return {"chat": chat, "user_message": user_msg, "run_id": run.run_id}
+
+
+@app.get("/api/chats/{chat_id}/stream")
+async def stream_chat(
+    chat_id: str,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> StreamingResponse:
+    chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+
+    async def _gen():
+        async for ev in worker_manager.subscribe(chat_id):
+            payload = json.dumps(ev, ensure_ascii=False)
+            yield f"data: {payload}\n\n"
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.post("/api/chats/{chat_id}/stop")
+async def stop_chat(
+    chat_id: str,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> Dict[str, Any]:
+    stopped = await worker_manager.stop_run(chat_id)
+    return {"stopped": stopped, "chat_id": chat_id}

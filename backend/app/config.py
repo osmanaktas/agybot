@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import getpass
+import os
+from pathlib import Path
+from typing import List
+
+from dotenv import dotenv_values, load_dotenv
+
+APP_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE = APP_ROOT / ".env"
+DATA_DIR = Path(os.getenv("DATA_DIR", str(APP_ROOT / "data"))).resolve()
+DB_PATH = DATA_DIR / "agybot.db"
+
+load_dotenv(ENV_FILE)
+
+USER_HOME = Path(os.getenv("AGY_HOME", str(Path.home()))).expanduser().resolve()
+LINUX_USER = os.getenv("AGY_USER") or getpass.getuser()
+GEMINI_DIR = USER_HOME / ".gemini"
+AGENTS_DIR = USER_HOME / ".agents"
+AGY_CLI_DIR = GEMINI_DIR / "antigravity-cli"
+BRAIN_DIR = AGY_CLI_DIR / "brain"
+
+AGY_BIN = os.getenv("AGY_BIN", "/usr/local/bin/agy")
+AGY_GODEBUG = os.getenv("AGY_GODEBUG", "netdns=cgo")
+JWT_SECRET = os.getenv("JWT_SECRET", "")
+JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "168"))
+JWT_ISSUER = os.getenv("APP_DOMAIN", "agybot")
+DEFAULT_WORKSPACE = os.getenv("DEFAULT_WORKSPACE", str(APP_ROOT))
+PORT = int(os.getenv("PORT", "8190"))
+
+
+def get_cors_origins() -> List[str]:
+    raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+    return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def get_admin_password() -> str:
+    """Reads ADMIN_PASSWORD from .env dynamically so edits take effect immediately."""
+    if ENV_FILE.exists():
+        vals = dotenv_values(ENV_FILE)
+        pw = vals.get("ADMIN_PASSWORD")
+        if pw:
+            return str(pw)
+    return os.getenv("ADMIN_PASSWORD", "")
+
+
+def get_jwt_secret() -> str:
+    if JWT_SECRET:
+        return JWT_SECRET
+    if ENV_FILE.exists():
+        vals = dotenv_values(ENV_FILE)
+        sec = vals.get("JWT_SECRET")
+        if sec:
+            return str(sec)
+    raise RuntimeError("JWT_SECRET is not configured in .env")
+
+
+def get_configured_workspaces() -> List[str]:
+    raw = os.getenv("ALLOWED_WORKSPACES", DEFAULT_WORKSPACE)
+    out: List[str] = []
+    for item in raw.split(","):
+        p = item.strip()
+        if not p:
+            continue
+        rp = Path(p).expanduser().resolve()
+        if rp.exists() and rp.is_dir():
+            s = str(rp)
+            if s not in out:
+                out.append(s)
+    return out or [str(APP_ROOT)]
+
+
+def validate_workspace(path_str: str) -> str:
+    """Ensures workspace is an existing directory inside USER_HOME."""
+    raw = (path_str or "").strip() or DEFAULT_WORKSPACE
+    target = Path(raw).expanduser().resolve()
+    try:
+        target.relative_to(USER_HOME)
+    except ValueError as exc:
+        raise ValueError(f"Workspace must be inside {USER_HOME}") from exc
+    if not target.exists() or not target.is_dir():
+        raise ValueError(f"Workspace directory not found: {target}")
+    return str(target)
