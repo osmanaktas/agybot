@@ -3,7 +3,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { apiFetch, uploadTempMedia } from '../api'
+import BotLogo from './BotLogo.vue'
 import ExecutionTree from './ExecutionTree.vue'
+import FontScaleControl from './FontScaleControl.vue'
 
 marked.setOptions({ breaks: true, gfm: true })
 
@@ -51,12 +53,16 @@ const emit = defineEmits<{
   (e: 'delete-chat'): void
   (e: 'toggle-sidebar'): void
   (e: 'toggle-inspector'): void
+  (e: 'open-chats-page'): void
   (e: 'quick-start', payload: { prompt: string; upload_ids?: string[] }): void
 }>()
 
 const draft = ref('')
 const scrollEl = ref<HTMLElement | null>(null)
 const fileInputEl = ref<HTMLInputElement | null>(null)
+const settingsMenuRef = ref<HTMLElement | null>(null)
+const settingsOpen = ref(false)
+const copiedConvId = ref(false)
 const editingTitle = ref(false)
 const titleDraft = ref('')
 const globalDetailOpen = ref(false)
@@ -93,6 +99,12 @@ const selectedWorkspace = computed({
   set: (v: string) => emit('update-chat', { workspace: v }),
 })
 
+const activeWorkspaceShort = computed(() => {
+  const p = selectedWorkspace.value || ''
+  const parts = p.split('/').filter(Boolean)
+  return parts[parts.length - 1] || p
+})
+
 function renderMd(raw: string): string {
   const html = marked.parse(raw || '') as string
   return DOMPurify.sanitize(html)
@@ -126,20 +138,44 @@ function handleGlobalKeydown(e: KeyboardEvent) {
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'o') {
     e.preventDefault()
     globalDetailOpen.value = !globalDetailOpen.value
+  } else if (e.key === 'Escape' && settingsOpen.value) {
+    settingsOpen.value = false
+  }
+}
+
+function handleOutsideClick(e: MouseEvent) {
+  if (!settingsOpen.value) return
+  if (settingsMenuRef.value && !settingsMenuRef.value.contains(e.target as Node)) {
+    settingsOpen.value = false
   }
 }
 
 onMounted(() => {
   window.addEventListener('keydown', handleGlobalKeydown)
+  document.addEventListener('mousedown', handleOutsideClick)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown)
+  document.removeEventListener('mousedown', handleOutsideClick)
   for (const pf of pendingFiles.value) {
     pf.abort?.()
     if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl)
   }
 })
+
+async function copyConvId() {
+  if (!props.chat?.agy_conversation_id) return
+  try {
+    await navigator.clipboard.writeText(props.chat.agy_conversation_id)
+    copiedConvId.value = true
+    setTimeout(() => {
+      copiedConvId.value = false
+    }, 1500)
+  } catch {
+    // ignore clipboard errors
+  }
+}
 
 function triggerFilePicker() {
   fileInputEl.value?.click()
@@ -303,6 +339,7 @@ function commitRename() {
 
 function confirmDeleteActive() {
   if (!props.chat) return
+  settingsOpen.value = false
   if (window.confirm(`"${props.chat.title}" sohbetini silmek istediğinize emin misiniz?`)) {
     emit('delete-chat')
   }
@@ -318,17 +355,16 @@ const quickPrompts = [
 
 <template>
   <section class="main-pane">
-    <!-- Topbar -->
+    <!-- Clean Single-Row Topbar -->
     <header class="topbar">
       <div class="topbar-left">
-        <button class="btn btn-ghost mobile-only" style="padding: 6px 10px;" @click="emit('toggle-sidebar')">☰</button>
+        <button class="btn btn-ghost mobile-only icon-btn" title="Menü" @click="emit('toggle-sidebar')">☰</button>
 
         <template v-if="chat">
           <input
             v-if="editingTitle"
             v-model="titleDraft"
-            class="input"
-            style="max-width: 240px; padding: 5px 8px; font-size: 13px;"
+            class="input topbar-title-input"
             autofocus
             @blur="commitRename"
             @keyup.enter="commitRename"
@@ -336,72 +372,156 @@ const quickPrompts = [
           />
           <button
             v-else
-            style="font-weight: 700; font-size: 14px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px;"
+            class="topbar-chat-title"
             title="Başlığı düzenlemek için tıklayın"
             @click="startRename"
           >
             {{ chat.title }}
           </button>
-          <span v-if="chat.agy_conversation_id" class="pill pill-blue" :title="chat.agy_conversation_id">
-            AGY: {{ chat.agy_conversation_id.slice(0, 8) }}
+          <span v-if="activeWorkspaceShort" class="pill topbar-ws-pill" :title="selectedWorkspace">
+            📁 {{ activeWorkspaceShort }}
           </span>
         </template>
-        <div v-else style="font-weight: 700; font-size: 14px;">Yeni Sohbet</div>
+        <div v-else class="topbar-chat-title">Yeni Sohbet</div>
       </div>
 
       <div class="topbar-right">
-        <select v-if="chat" v-model="selectedWorkspace" class="select-sm" title="Çalışma Dizini">
-          <option v-for="ws in workspaces" :key="ws.path" :value="ws.path">📁 {{ ws.name }}</option>
-        </select>
+        <!-- Global Font Size UI Trick -->
+        <FontScaleControl compact />
 
-        <select v-if="chat" v-model="selectedModel" class="select-sm" title="Model Seçimi">
-          <option value="">Varsayılan ({{ defaultModel }})</option>
-          <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
-        </select>
+        <!-- Collapsible Settings Dropdown Menu -->
+        <div ref="settingsMenuRef" class="settings-menu-wrap">
+          <button
+            type="button"
+            class="btn settings-trigger-btn"
+            :class="settingsOpen ? 'btn-primary' : 'btn-ghost'"
+            :aria-expanded="settingsOpen"
+            @click="settingsOpen = !settingsOpen"
+          >
+            <span>⚙</span>
+            <span class="settings-btn-label">Ayarlar</span>
+            <span class="caret">{{ settingsOpen ? '▴' : '▾' }}</span>
+          </button>
 
-        <select v-if="chat" v-model="selectedMode" class="select-sm" style="max-width: 118px;" title="Çalışma Modu">
-          <option value="accept-edits">accept-edits</option>
-          <option value="auto">auto</option>
-          <option value="plan">plan</option>
-        </select>
+          <div v-if="settingsOpen" class="settings-dropdown" role="menu">
+            <template v-if="chat">
+              <div class="dropdown-section">
+                <div class="dropdown-section-title">Sohbet Ayarları</div>
 
-        <button
-          class="btn"
-          :class="globalDetailOpen ? 'btn-primary' : 'btn-ghost'"
-          style="padding: 5px 10px; font-size: 12px;"
-          title="Tüm akış ağaçlarını aç/kapat (Ctrl+O)"
-          @click="globalDetailOpen = !globalDetailOpen"
-        >
-          {{ globalDetailOpen ? '− Detayı Gizle' : '+ Detayı Göster' }}
-        </button>
+                <label class="dropdown-field">
+                  <span class="dropdown-label">Proje / Çalışma Dizini</span>
+                  <select v-model="selectedWorkspace" class="select-sm dropdown-select">
+                    <option v-for="ws in workspaces" :key="ws.path" :value="ws.path">📁 {{ ws.name }}</option>
+                  </select>
+                </label>
 
-        <button
-          v-if="chat"
-          class="btn btn-danger"
-          style="padding: 5px 9px; font-size: 12px;"
-          title="Bu sohbeti sil"
-          @click="confirmDeleteActive"
-        >
-          Sil
-        </button>
+                <label class="dropdown-field">
+                  <span class="dropdown-label">Model</span>
+                  <select v-model="selectedModel" class="select-sm dropdown-select">
+                    <option value="">Varsayılan ({{ defaultModel }})</option>
+                    <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
+                  </select>
+                </label>
 
-        <button
-          class="btn"
-          :class="inspectorOpen ? 'btn-primary' : 'btn-ghost'"
-          style="padding: 6px 11px; font-size: 12px;"
-          @click="emit('toggle-inspector')"
-        >
-          ⚙ Ajan &amp; Skills
-        </button>
+                <div class="dropdown-field">
+                  <span class="dropdown-label">Çalışma Modu</span>
+                  <div class="mode-seg">
+                    <button
+                      v-for="m in ['accept-edits', 'auto', 'plan']"
+                      :key="m"
+                      type="button"
+                      class="mode-seg-btn"
+                      :class="{ active: selectedMode === m }"
+                      @click="selectedMode = m"
+                    >
+                      {{ m }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <div class="dropdown-section">
+              <div class="dropdown-section-title">Görünüm &amp; Akış</div>
+
+              <div class="dropdown-row">
+                <span class="dropdown-row-label">Yazı Boyutu</span>
+                <FontScaleControl />
+              </div>
+
+              <button
+                type="button"
+                class="dropdown-action"
+                @click="globalDetailOpen = !globalDetailOpen"
+              >
+                <span>{{ globalDetailOpen ? '− Akış Detaylarını Gizle' : '+ Akış Detaylarını Göster' }}</span>
+                <span class="pill pill-xs" :class="globalDetailOpen ? 'pill-blue' : ''">
+                  {{ globalDetailOpen ? 'Açık' : 'Ctrl+O' }}
+                </span>
+              </button>
+            </div>
+
+            <div class="dropdown-section">
+              <div class="dropdown-section-title">Araçlar</div>
+
+              <button
+                type="button"
+                class="dropdown-action"
+                @click="emit('toggle-inspector'); settingsOpen = false"
+              >
+                <span>⚙ Ajan, Skills &amp; Kota Paneli</span>
+                <span class="pill pill-xs" :class="inspectorOpen ? 'pill-blue' : ''">
+                  {{ inspectorOpen ? 'Açık' : 'Aç' }}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                class="dropdown-action"
+                @click="emit('open-chats-page'); settingsOpen = false"
+              >
+                <span>🗂 Son Sohbetler Sayfası</span>
+                <span class="dropdown-hint">→</span>
+              </button>
+
+              <button
+                v-if="chat?.agy_conversation_id"
+                type="button"
+                class="dropdown-action"
+                :title="chat.agy_conversation_id"
+                @click="copyConvId"
+              >
+                <span>🔗 AGY Oturum ID</span>
+                <span class="pill pill-blue pill-xs mono-id">
+                  {{ copiedConvId ? 'Kopyalandı ✓' : chat.agy_conversation_id.slice(0, 8) }}
+                </span>
+              </button>
+            </div>
+
+            <div v-if="chat" class="dropdown-section dropdown-danger-zone">
+              <button
+                type="button"
+                class="dropdown-action danger"
+                @click="confirmDeleteActive"
+              >
+                <span>🗑 Bu Sohbeti Sil</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
 
     <!-- Messages -->
     <div ref="scrollEl" class="messages-scroll">
       <div v-if="!chat || (messages.length === 0 && !streaming.active)" class="empty-state">
+        <div class="empty-hero-logo">
+          <BotLogo :size="80" :animated="true" :glow="true" uid="empty-hint" />
+        </div>
         <h2>AGYBot Çalışma Alanı</h2>
         <p>
-          Yerleşik <code>agy</code> oturumuyla doğrudan konuşun, <strong>resim veya video</strong> yükleyip inceletin (değerlendirme sonrası sunucudan otomatik silinir), canlı düşünme konu başlıklarını ve adım ağacını izleyin.
+          Yerleşik <code>agy</code> oturumuyla doğrudan konuşun, <strong>resim veya video</strong> yükleyip inceletin
+          (değerlendirme sonrası sunucudan otomatik silinir), canlı düşünme başlıklarını ve adım ağacını izleyin.
         </p>
         <div class="quick-grid">
           <button
@@ -423,16 +543,16 @@ const quickPrompts = [
                 <span v-for="att in msg.attachments" :key="att.id" class="msg-att-chip">
                   <span>{{ att.media_type === 'video' ? '🎬' : '🖼' }}</span>
                   <span class="msg-att-name">{{ att.name }}</span>
-                  <span style="opacity: 0.75;">{{ fmtSize(att.size_bytes) }}</span>
+                  <span class="msg-att-size">{{ fmtSize(att.size_bytes) }}</span>
                   <span v-if="att.cleaned" class="att-cleaned-tag" title="Geçici dosya sunucudan silindi">✓ silindi</span>
                   <span v-else class="att-live-tag">geçici</span>
                 </span>
               </div>
-              <div>{{ msg.content }}</div>
+              <div class="user-msg-text">{{ msg.content }}</div>
             </template>
             <template v-else>
               <div class="msg-header">
-                <span style="font-weight: 600; color: var(--text-muted);">AGY</span>
+                <span class="msg-sender">AGY</span>
                 <span>
                   <template v-if="msg.duration_seconds">{{ msg.duration_seconds }}s</template>
                   <template v-if="fmtTokens(msg.usage)"> · {{ fmtTokens(msg.usage) }}</template>
@@ -454,13 +574,13 @@ const quickPrompts = [
 
         <!-- Live streaming response -->
         <div v-if="streaming.active" class="msg-wrap assistant">
-          <div class="msg-bubble" style="border-color: var(--accent);">
+          <div class="msg-bubble streaming-bubble">
             <div class="msg-header">
-              <span style="display: inline-flex; align-items: center; gap: 6px; color: #93c5fd; font-weight: 600;">
+              <span class="streaming-badge">
                 <span class="pulse-dot running"></span>
                 AGY çalışıyor{{ streaming.toolsCount ? ` · ${streaming.toolsCount} araç` : '' }}
               </span>
-              <button class="btn btn-danger" style="padding: 3px 9px; font-size: 11.5px;" @click="emit('stop')">
+              <button class="btn btn-danger btn-xs" @click="emit('stop')">
                 ■ Durdur
               </button>
             </div>
@@ -475,7 +595,7 @@ const quickPrompts = [
             />
 
             <div v-if="streaming.content" class="md-body" v-html="renderMd(streaming.content)"></div>
-            <div v-else style="color: var(--text-dim); font-size: 12.5px; margin-top: 6px;">
+            <div v-else class="streaming-placeholder">
               {{ streaming.activeStatus || 'Düşünüyor...' }}
             </div>
           </div>
@@ -502,56 +622,56 @@ const quickPrompts = [
         />
 
         <!-- Pending media upload tray with live progress bars -->
-        <div v-if="pendingFiles.length" style="display: flex; flex-direction: column; gap: 6px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--text-muted); padding: 0 2px;">
+        <div v-if="pendingFiles.length" class="upload-section">
+          <div class="upload-summary-bar">
             <span>
               {{ pendingFiles.length }} dosya · {{ fmtSize(totalPendingBytes) }}
               <template v-if="isUploadingAny"> · Toplam %{{ totalUploadPercent }} yükleniyor</template>
-              <template v-else-if="readyUploadIds.length"> · Gönderime hazır (değerlendirme sonrası otomatik silinir)</template>
+              <template v-else-if="readyUploadIds.length"> · Gönderime hazır (inceleme sonrası otomatik silinir)</template>
             </span>
-            <button type="button" class="mini-link" style="color: #fca5a5;" @click="removeAllPending">
+            <button type="button" class="mini-link danger-link" @click="removeAllPending">
               Tümünü Temizle
             </button>
           </div>
           <div class="upload-tray">
-          <div
-            v-for="pf in pendingFiles"
-            :key="pf.localId"
-            class="upload-card"
-            :class="pf.status"
-          >
-            <img v-if="pf.previewUrl" :src="pf.previewUrl" class="upload-thumb" alt="" />
-            <div v-else class="upload-thumb upload-thumb-vid">
-              {{ pf.mediaType === 'video' ? '🎬' : '🖼' }}
-            </div>
-
-            <div class="upload-info">
-              <div class="upload-name" :title="pf.name">{{ pf.name }}</div>
-              <div class="upload-meta">
-                <template v-if="pf.status === 'uploading'">
-                  Yükleniyor %{{ pf.progress }} · {{ fmtSize(pf.loadedBytes) }} / {{ fmtSize(pf.sizeBytes) }}
-                </template>
-                <template v-else-if="pf.status === 'ready'">
-                  <span style="color: #6ee7b7;">✓ Hazır</span> · {{ fmtSize(pf.sizeBytes) }} · inceleme sonrası silinir
-                </template>
-                <template v-else>
-                  <span style="color: #fca5a5;">{{ pf.error || 'Hata' }}</span>
-                </template>
-              </div>
-              <div v-if="pf.status === 'uploading'" class="upload-prog-track">
-                <div class="upload-prog-fill" :style="{ width: `${pf.progress}%` }"></div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              class="upload-remove-btn"
-              title="Kaldır / İptal Et"
-              @click="removePending(pf.localId)"
+            <div
+              v-for="pf in pendingFiles"
+              :key="pf.localId"
+              class="upload-card"
+              :class="pf.status"
             >
-              ✕
-            </button>
-          </div>
+              <img v-if="pf.previewUrl" :src="pf.previewUrl" class="upload-thumb" alt="" />
+              <div v-else class="upload-thumb upload-thumb-vid">
+                {{ pf.mediaType === 'video' ? '🎬' : '🖼' }}
+              </div>
+
+              <div class="upload-info">
+                <div class="upload-name" :title="pf.name">{{ pf.name }}</div>
+                <div class="upload-meta">
+                  <template v-if="pf.status === 'uploading'">
+                    Yükleniyor %{{ pf.progress }} · {{ fmtSize(pf.loadedBytes) }} / {{ fmtSize(pf.sizeBytes) }}
+                  </template>
+                  <template v-else-if="pf.status === 'ready'">
+                    <span class="status-ready">✓ Hazır</span> · {{ fmtSize(pf.sizeBytes) }} · inceleme sonrası silinir
+                  </template>
+                  <template v-else>
+                    <span class="status-err">{{ pf.error || 'Hata' }}</span>
+                  </template>
+                </div>
+                <div v-if="pf.status === 'uploading'" class="upload-prog-track">
+                  <div class="upload-prog-fill" :style="{ width: `${pf.progress}%` }"></div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="upload-remove-btn"
+                title="Kaldır / İptal Et"
+                @click="removePending(pf.localId)"
+              >
+                ✕
+              </button>
+            </div>
           </div>
         </div>
 
@@ -583,16 +703,14 @@ const quickPrompts = [
 
           <button
             v-if="streaming.active"
-            class="btn btn-danger"
-            style="padding: 8px 14px;"
+            class="btn btn-danger composer-send-btn"
             @click="emit('stop')"
           >
             ■ Durdur
           </button>
           <button
             v-else
-            class="btn btn-primary"
-            style="padding: 8px 16px;"
+            class="btn btn-primary composer-send-btn"
             :disabled="!canSend"
             @click="handleSend"
           >

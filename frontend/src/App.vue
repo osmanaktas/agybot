@@ -4,11 +4,13 @@ import { apiFetch, getToken, onUnauthorized, setToken, streamChatEvents, streamG
 import LoginView from './components/LoginView.vue'
 import ChatSidebar from './components/ChatSidebar.vue'
 import ChatView from './components/ChatView.vue'
+import ChatsPage from './components/ChatsPage.vue'
 import AgentInspector from './components/AgentInspector.vue'
 
 const authenticated = ref(false)
 const checkingAuth = ref(true)
 
+const currentView = ref<'chat' | 'chats'>('chat')
 const chats = ref<any[]>([])
 const activeChatId = ref<string | null>(null)
 const activeChat = ref<any | null>(null)
@@ -28,7 +30,7 @@ const nativeConvs = ref<any[]>([])
 const loadingNative = ref(false)
 
 const sidebarOpen = ref(false)
-const inspectorOpen = ref(window.innerWidth > 1100)
+const inspectorOpen = ref(window.innerWidth > 1280)
 
 const streaming = reactive({
   active: false,
@@ -45,6 +47,60 @@ const streaming = reactive({
 
 let streamCtrl: AbortController | null = null
 let globalCtrl: AbortController | null = null
+
+function syncUrl(view: 'chat' | 'chats', chatId: string | null, replace = false) {
+  try {
+    const url = new URL(window.location.href)
+    if (view === 'chats') {
+      url.searchParams.set('view', 'chats')
+      url.searchParams.delete('chat')
+    } else {
+      url.searchParams.delete('view')
+      if (chatId) {
+        url.searchParams.set('chat', chatId)
+      } else {
+        url.searchParams.delete('chat')
+      }
+    }
+    const next = `${url.pathname}${url.search}`
+    if (replace) {
+      window.history.replaceState({}, '', next)
+    } else if (`${window.location.pathname}${window.location.search}` !== next) {
+      window.history.pushState({}, '', next)
+    }
+  } catch {
+    // ignore history errors
+  }
+}
+
+function handlePopState() {
+  if (!authenticated.value) return
+  const params = new URLSearchParams(window.location.search)
+  const v = params.get('view')
+  const cid = params.get('chat')
+  if (v === 'chats') {
+    currentView.value = 'chats'
+    sidebarOpen.value = false
+  } else {
+    currentView.value = 'chat'
+    if (cid && cid !== activeChatId.value) {
+      selectChat(cid, false)
+    }
+  }
+}
+
+function openChatsPage() {
+  currentView.value = 'chats'
+  sidebarOpen.value = false
+  syncUrl('chats', null)
+  loadChats()
+}
+
+function openChatView() {
+  currentView.value = 'chat'
+  sidebarOpen.value = false
+  syncUrl('chat', activeChatId.value)
+}
 
 function startGlobalSync() {
   globalCtrl?.abort()
@@ -84,13 +140,13 @@ function startGlobalSync() {
         )
         loadChats()
         if (activeChatId.value === ev.chat_id && !streaming.active) {
-          selectChat(ev.chat_id)
+          selectChat(ev.chat_id, false)
         }
       }
     },
     () => {
       loadChats()
-      if (activeChatId.value) selectChat(activeChatId.value)
+      if (activeChatId.value && currentView.value === 'chat') selectChat(activeChatId.value, false)
     },
   )
 }
@@ -132,6 +188,7 @@ function logout() {
   activeChatId.value = null
   activeChat.value = null
   messages.value = []
+  currentView.value = 'chat'
 }
 
 onUnauthorized(() => {
@@ -143,8 +200,23 @@ async function bootstrap() {
   await Promise.all([loadChats(), loadOverview(), loadModels()])
   startGlobalSync()
   loadUsage(false)
-  if (chats.value.length > 0 && !activeChatId.value) {
-    await selectChat(chats.value[0].id)
+
+  const params = new URLSearchParams(window.location.search)
+  const wantedView = params.get('view')
+  const wantedChat = params.get('chat')
+
+  if (wantedView === 'chats') {
+    currentView.value = 'chats'
+    if (chats.value.length > 0 && !activeChatId.value) {
+      activeChatId.value = chats.value[0].id
+      activeChat.value = chats.value[0]
+    }
+  } else if (wantedChat && chats.value.some((c) => c.id === wantedChat)) {
+    await selectChat(wantedChat, false)
+    syncUrl('chat', wantedChat, true)
+  } else if (chats.value.length > 0 && !activeChatId.value) {
+    await selectChat(chats.value[0].id, false)
+    syncUrl('chat', chats.value[0].id, true)
   }
 }
 
@@ -202,10 +274,12 @@ async function loadNativeConvs() {
   }
 }
 
-async function selectChat(chatId: string) {
+async function selectChat(chatId: string, pushUrl = true) {
   resetStream()
   activeChatId.value = chatId
+  currentView.value = 'chat'
   sidebarOpen.value = false
+  if (pushUrl) syncUrl('chat', chatId)
   const res = await apiFetch(`/api/chats/${encodeURIComponent(chatId)}`)
   activeChat.value = res.chat
   messages.value = res.messages || []
@@ -249,7 +323,7 @@ async function deleteChat(chatId: string) {
     brainFiles.value = []
   }
   await loadChats()
-  if (!activeChatId.value && chats.value.length > 0) {
+  if (currentView.value === 'chat' && !activeChatId.value && chats.value.length > 0) {
     await selectChat(chats.value[0].id)
   }
 }
@@ -327,7 +401,7 @@ function attachStream(chatId: string) {
     () => {
       if (streaming.active) {
         resetStream()
-        if (activeChatId.value) selectChat(activeChatId.value)
+        if (activeChatId.value) selectChat(activeChatId.value, false)
       }
     },
     (err) => {
@@ -366,6 +440,7 @@ async function stopActiveRun() {
 }
 
 onMounted(async () => {
+  window.addEventListener('popstate', handlePopState)
   const tok = getToken()
   if (tok) {
     try {
@@ -380,6 +455,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('popstate', handlePopState)
   resetStream()
   globalCtrl?.abort()
 })
@@ -387,7 +463,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="checkingAuth" class="login-shell">
-    <div style="color: var(--text-muted); font-size: 13px;">Yükleniyor...</div>
+    <div class="loading-hint">Yükleniyor...</div>
   </div>
 
   <LoginView v-else-if="!authenticated" @logged-in="bootstrap" />
@@ -402,20 +478,40 @@ onBeforeUnmount(() => {
     <ChatSidebar
       :chats="chats"
       :active-chat-id="activeChatId"
+      :active-chat-title="activeChat?.title || ''"
+      :current-view="currentView"
+      :inspector-open="inspectorOpen"
       :overview="overview"
-      :native-convs="nativeConvs"
-      :loading-native="loadingNative"
       :open="sidebarOpen"
       @select="selectChat"
       @create="createChat"
-      @delete="deleteChat"
-      @import-native="importNativeConv"
-      @load-native="loadNativeConvs"
+      @open-chat-view="openChatView"
+      @open-chats-page="openChatsPage"
+      @toggle-inspector="inspectorOpen = !inspectorOpen; sidebarOpen = false"
       @logout="logout"
       @close="sidebarOpen = false"
     />
 
+    <ChatsPage
+      v-if="currentView === 'chats'"
+      :chats="chats"
+      :active-chat-id="activeChatId"
+      :workspaces="overview?.workspaces || []"
+      :default-workspace="defaultWorkspace"
+      :native-convs="nativeConvs"
+      :loading-native="loadingNative"
+      :redis-connected="Boolean(overview?.redis?.connected)"
+      @select="selectChat"
+      @create="createChat"
+      @delete="deleteChat"
+      @back-to-chat="openChatView"
+      @toggle-sidebar="sidebarOpen = !sidebarOpen"
+      @load-native="loadNativeConvs"
+      @import-native="importNativeConv"
+    />
+
     <ChatView
+      v-else
       :chat="activeChat"
       :messages="messages"
       :streaming="streaming"
@@ -431,6 +527,7 @@ onBeforeUnmount(() => {
       @delete-chat="activeChatId && deleteChat(activeChatId)"
       @toggle-sidebar="sidebarOpen = !sidebarOpen"
       @toggle-inspector="inspectorOpen = !inspectorOpen"
+      @open-chats-page="openChatsPage"
       @quick-start="quickStart"
     />
 

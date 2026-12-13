@@ -79,14 +79,14 @@ function fmtReset(iso: string): string {
 
 <template>
   <aside v-if="open" class="inspector open">
-    <div style="padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between;">
-      <div>
-        <div style="font-weight: 700; font-size: 14px;">AGY Ajan &amp; Yetki Denetçisi</div>
-        <div style="font-size: 11px; color: var(--text-dim); font-family: var(--mono);">{{ workspace }}</div>
+    <div class="inspector-header">
+      <div class="inspector-header-title">
+        <div class="inspector-h1">AGY Ajan &amp; Yetki Denetçisi</div>
+        <div class="inspector-ws">{{ workspace }}</div>
       </div>
       <div style="display: flex; gap: 6px;">
-        <button class="btn btn-ghost" style="padding: 5px 8px; font-size: 12px;" title="Yenile" @click="emit('refresh-overview')">↻</button>
-        <button class="btn btn-ghost" style="padding: 5px 9px; font-size: 12px;" @click="emit('close')">✕</button>
+        <button class="btn btn-ghost btn-xs" title="Yenile" @click="emit('refresh-overview')">↻</button>
+        <button class="btn btn-ghost btn-xs" @click="emit('close')">✕</button>
       </div>
     </div>
 
@@ -124,17 +124,17 @@ function fmtReset(iso: string): string {
         <div class="info-card">
           <h4>
             <span>Canlı Kota (/usage · 0 Token)</span>
-            <button class="btn btn-ghost" style="padding: 2px 8px; font-size: 11px;" :disabled="loadingUsage" @click="emit('refresh-usage')">
+            <button class="btn btn-ghost btn-xs" :disabled="loadingUsage" @click="emit('refresh-usage')">
               {{ loadingUsage ? '...' : 'Yenile' }}
             </button>
           </h4>
-          <div v-if="!usage" style="font-size: 12px; color: var(--text-dim);">Kota bilgisi yükleniyor...</div>
-          <div v-else-if="!usage.ok" style="font-size: 12px; color: #fca5a5;">{{ usage.error || 'Kota okunamadı' }}</div>
+          <div v-if="!usage" class="muted-sm">Kota bilgisi yükleniyor...</div>
+          <div v-else-if="!usage.ok" class="err-sm">{{ usage.error || 'Kota okunamadı' }}</div>
           <template v-else>
             <div v-for="grp in usage.groups" :key="grp.name" style="display: flex; flex-direction: column; gap: 6px; padding-top: 4px;">
-              <div style="font-weight: 600; font-size: 12.5px;">{{ grp.name }}</div>
+              <div class="quota-grp-name">{{ grp.name }}</div>
               <div v-for="b in grp.buckets" :key="b.id + b.window" style="display: flex; flex-direction: column; gap: 3px;">
-                <div class="kv-row" style="font-size: 11.5px;">
+                <div class="kv-row kv-row-sm">
                   <span class="kv-k">{{ b.window }}</span>
                   <span class="kv-v">
                     %{{ b.remaining_pct ?? '?' }}
@@ -166,7 +166,7 @@ function fmtReset(iso: string): string {
         <div v-if="brainFiles.length" class="info-card">
           <h4><span>Aktif Oturum Brain Dosyaları</span></h4>
           <div v-for="bf in brainFiles" :key="bf.name" class="kv-row">
-            <span class="kv-k" style="font-family: var(--mono); font-size: 11.5px;">{{ bf.name }}</span>
+            <span class="kv-k mono-sm">{{ bf.name }}</span>
             <span class="kv-v">{{ (bf.size_bytes / 1024).toFixed(1) }} KB</span>
           </div>
         </div>
@@ -175,16 +175,16 @@ function fmtReset(iso: string): string {
       <!-- TAB 2: SKILLS -->
       <template v-else-if="tab === 'skills'">
         <template v-if="selectedSkill">
-          <button class="btn btn-ghost" style="align-self: flex-start; padding: 5px 10px; font-size: 12px;" @click="selectedSkill = null">
+          <button class="btn btn-ghost btn-xs" style="align-self: flex-start;" @click="selectedSkill = null">
             ← Tüm Skills Listesi
           </button>
           <div class="info-card">
-            <div style="font-weight: 700; font-size: 14px;">{{ selectedSkill.name }}</div>
+            <div class="inspector-h1">{{ selectedSkill.name }}</div>
             <div style="display: flex; gap: 6px; flex-wrap: wrap;">
               <span class="pill pill-blue">{{ selectedSkill.source }}</span>
               <span class="pill">{{ (selectedSkill.size_bytes / 1024).toFixed(1) }} KB</span>
             </div>
-            <div style="font-family: var(--mono); font-size: 11px; color: var(--text-dim); word-break: break-all;">
+            <div class="mono-path">
               {{ selectedSkill.path }}
             </div>
             <div class="code-block">{{ loadingSkill ? 'Yükleniyor...' : selectedSkill.content }}</div>
@@ -192,16 +192,16 @@ function fmtReset(iso: string): string {
         </template>
         <template v-else>
           <div style="display: flex; gap: 6px;">
-            <input v-model="skillSearch" class="input" style="padding: 7px 10px; font-size: 12.5px;" placeholder="Skill ara (cloudflare, firebase, ...)..." />
+            <input v-model="skillSearch" class="input input-sm" placeholder="Skill ara (cloudflare, firebase, ...)..." />
             <select v-model="skillSource" class="select-sm" style="max-width: 130px;">
               <option v-for="src in skillSources" :key="src" :value="src">{{ src === 'all' ? 'Tümü' : src }}</option>
             </select>
           </div>
-          <div style="font-size: 11.5px; color: var(--text-dim);">{{ filteredSkills.length }} / {{ skills.length }} skill listeleniyor (içerik için tıklayın)</div>
+          <div class="muted-sm">{{ filteredSkills.length }} / {{ skills.length }} skill listeleniyor (içerik için tıklayın)</div>
           <button v-for="sk in filteredSkills" :key="sk.id" class="skill-item" @click="openSkill(sk)">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
               <span class="skill-name">{{ sk.name }}</span>
-              <span class="pill" style="font-size: 10px;">{{ sk.source }}</span>
+              <span class="pill pill-xs">{{ sk.source }}</span>
             </div>
             <div class="skill-desc">{{ sk.description || sk.path }}</div>
           </button>
@@ -234,14 +234,14 @@ function fmtReset(iso: string): string {
 
         <div class="info-card">
           <h4><span>GEMINI.md, AGENTS.md &amp; Kurallar ({{ rules.length }})</span></h4>
-          <div v-if="rules.length === 0" style="font-size: 12px; color: var(--text-dim);">Kural dosyası bulunamadı.</div>
+          <div v-if="rules.length === 0" class="muted-sm">Kural dosyası bulunamadı.</div>
           <div v-for="r in rules" :key="r.id" style="border: 1px solid var(--border); border-radius: 8px; overflow: hidden;">
             <button
-              style="width: 100%; padding: 8px 10px; display: flex; justify-content: space-between; align-items: center; background: #0d121a; font-size: 12.5px; font-weight: 600;"
+              class="rule-toggle-btn"
               @click="expandedRuleId = expandedRuleId === r.id ? null : r.id"
             >
               <span>📄 {{ r.label }}</span>
-              <span class="pill" style="font-size: 10px;">{{ r.source }}</span>
+              <span class="pill pill-xs">{{ r.source }}</span>
             </button>
             <div v-if="expandedRuleId === r.id" class="code-block" style="border: none; border-top: 1px solid var(--border); border-radius: 0;">
               {{ r.content }}
@@ -260,14 +260,14 @@ function fmtReset(iso: string): string {
             style="border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #0d121a; display: flex; flex-direction: column; gap: 4px;"
           >
             <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span style="font-weight: 700; font-size: 13px;">🔌 {{ srv.name }}</span>
-              <span class="pill pill-blue" style="font-size: 10px;">{{ srv.transport }}</span>
+              <span class="mcp-name">🔌 {{ srv.name }}</span>
+              <span class="pill pill-blue pill-xs">{{ srv.transport }}</span>
             </div>
-            <div style="font-family: var(--mono); font-size: 11px; color: var(--text-dim); word-break: break-all;">
+            <div class="mono-path">
               {{ srv.server_url || [srv.command, ...(srv.args || [])].join(' ') }}
             </div>
             <div v-if="overview?.cached_mcp_tools?.[srv.name]?.length" style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px;">
-              <span v-for="t in overview.cached_mcp_tools[srv.name]" :key="t" class="pill" style="font-size: 10px;">{{ t }}</span>
+              <span v-for="t in overview.cached_mcp_tools[srv.name]" :key="t" class="pill pill-xs">{{ t }}</span>
             </div>
           </div>
         </div>

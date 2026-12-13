@@ -31,7 +31,7 @@
 Want a **GrokBot / OpenBot-style remote AI coding workspace** on your own domain without heavy Electron/Xvfb containers or commercial licensing restrictions?
 
 - **Uses your already-authenticated `agy` CLI directly** — zero second OAuth setup, works seamlessly with your Google AI Pro / Google AI Ultra plan (`Gemini 4 Neon`, `Gemini 4 Carbon`, `Gemini 4 Hydrogen`, Claude/GPT pools).
-- **Ultra-lightweight (~35 MB RAM idle)** — Rust-powered **Granian ASGI** + SQLite WAL + Vue 3 SPA (~70 KB gzip). Zero Electron/Chromium overhead when idle.
+- **Ultra-lightweight (~35 MB RAM idle)** — Rust-powered **Granian ASGI** + SQLite WAL + Vue 3 SPA (~74 KB gzip). Zero Electron/Chromium overhead when idle.
 - **Multi-Chat & Restart-Proof Persistence (Redis + Detached Runners):** Run multiple chats in parallel across projects. Each `agy` turn executes in its own detached OS process synced via **Redis Hash + Pub/Sub** and saved to SQLite WAL — closing your phone, locking your screen, switching chats, or even **restarting the backend service** (`KillMode=process`) never interrupts running tasks!
 - **Auto-Discovered `AGENTS.md` Workspaces:** Automatically lists project folders inside your home directory that contain an `AGENTS.md` file (clean, focused project picker without clutter).
 - **Real-Time Thinking Topic Headings & Interactive `+`/`-` Execution Tree (`Ctrl+O`)** — Watch live thinking topics as they happen and expand any step (`thinking`, `tool`, `parameters`, `output`, `duration`) right inside the chat stream.
@@ -44,7 +44,8 @@ Want a **GrokBot / OpenBot-style remote AI coding workspace** on your own domain
 - **Real-Time `stream-json` AGY Worker:** Streams tokens, live tool calls (`ACTIVE` → `DONE` with parameters, outputs, and duration), and thinking topic headings extracted live from `agy`'s session transcript.
 - **Interactive Execution Tree (`Show Details` / `Ctrl+O`):** Toggle compact vs. full tree view globally with `Ctrl+O` or per-message with `+` / `−` buttons directly inside chat.
 - **Multi-File Image & Video Analysis (Auto-Cleaned Temp Storage):** Upload multiple images and videos (drag & drop, picker, or clipboard paste) with real-time `0–100%` upload progress bars. Files are streamed to a temporary folder, passed to `agy` via `--add-dir`, and **automatically deleted from disk the moment `agy` finishes evaluating them** (plus a 60-minute orphan TTL sweeper).
-- **Full Session Management:** Create chats per project workspace, switch models (`agy models`) and modes (`accept-edits`, `auto`, `plan`), continue past sessions natively via `--conversation <uuid>`, import existing terminal `agy` sessions, rename, stop/abort mid-run, or delete.
+- **Full Session Management & Dedicated Recent Chats Page:** Clean navigation sidebar links directly to a dedicated, searchable, filterable **Recent Chats** page (`/?view=chats`) with project filters, live running status cards, new-tab deep links (`/?chat=<id>`), and a built-in **Terminal AGY Sessions** importer tab (`--conversation <uuid>`).
+- **Clean Collapsible Settings Dropdown & Global Font Scaler (`A−` / `A+`):** Chat workspace, model, mode (`accept-edits`, `auto`, `plan`), detail-tree toggle (`Ctrl+O`), inspector shortcut, and delete actions sit neatly inside a topbar dropdown menu — paired with a persistent global `A− / % / A+` font-size scaler (`rem`-based) that resizes the entire UI smoothly on phones and desktops.
 - **`.gemini` Agent, Skills & Permissions Inspector:**
   - Browse & search **all installed `SKILL.md` skills** (`~/.gemini/config/skills`, `plugins/*/skills`, `builtin/skills`, `~/.agents/skills`, workspace skills) and read full skill markdown in-panel.
   - Inspect **MCP servers** & installed plugins (with sensitive env keys automatically masked).

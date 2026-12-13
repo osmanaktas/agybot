@@ -158,7 +158,7 @@ function hasNodeDetails(step: any): boolean {
     <!-- Expandable Tree Body -->
     <div v-if="isExpanded" class="exec-tree-body">
       <div v-if="steps && steps.length" class="exec-tree-controls">
-        <span style="font-size: 11px; color: var(--text-dim);">Adım Ağacı ({{ steps.length }})</span>
+        <span class="exec-tree-count">Adım Ağacı ({{ steps.length }})</span>
         <div style="display: flex; gap: 6px;">
           <button type="button" class="mini-link" @click="expandAll(true)">+ Tümünü Aç</button>
           <button type="button" class="mini-link" @click="expandAll(false)">− Tümünü Kapat</button>
@@ -177,7 +177,7 @@ function hasNodeDetails(step: any): boolean {
             <span class="tree-icon">{{ nodeIcon(step) }}</span>
             <span class="tree-title">{{ step.title }}</span>
             <span class="tree-meta">
-              <span v-if="step.state === 'ACTIVE'" class="pill pill-blue" style="font-size: 10px; padding: 1px 6px;">çalışıyor</span>
+              <span v-if="step.state === 'ACTIVE'" class="pill pill-blue pill-xs">çalışıyor</span>
               <span v-else-if="step.duration_seconds != null">{{ step.duration_seconds }}s</span>
               <span v-if="step.thinking_tokens"> · {{ step.thinking_tokens }} tok</span>
             </span>
@@ -222,7 +222,7 @@ function hasNodeDetails(step: any): boolean {
 
       <!-- Fallback raw thinking block if legacy message has thinking without steps -->
       <pre v-else-if="thinking" class="tree-pre">{{ thinking }}</pre>
-      <div v-else style="font-size: 12px; color: var(--text-dim); padding: 4px 2px;">
+      <div v-else class="exec-tree-wait">
         Adım ayrıntıları bekleniyor...
       </div>
     </div>
