@@ -12,9 +12,9 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, AsyncGenerator, Dict, List, Optional
+from typing import Any, AsyncGenerator, Awaitable, Callable, Dict, List, Optional
 
-from . import redis_bus
+from . import db, redis_bus
 from .agy_runner import _build_env, _resolve_agy_bin
 from .config import APP_ROOT, DATA_DIR, RUNNER_LOGS_DIR, USER_HOME
 
@@ -37,6 +37,17 @@ class AGYWorkerManager:
         self._models_cache: tuple[float, List[Dict[str, str]]] = (0.0, [])
         self._usage_cache: tuple[float, Dict[str, Any]] = (0.0, {})
         self._fallback_tasks: Dict[str, asyncio.Task[None]] = {}
+        self._shutdown_event: Optional[asyncio.Event] = None
+
+    def reset_shutdown(self) -> None:
+        self._shutdown_event = asyncio.Event()
+
+    def signal_shutdown(self) -> None:
+        if self._shutdown_event is not None:
+            self._shutdown_event.set()
+
+    def _is_shutting_down(self) -> bool:
+        return self._shutdown_event is not None and self._shutdown_event.is_set()
 
     def _get_active_map(self) -> Dict[str, Dict[str, Any]]:
         r = redis_bus.get_sync_redis()
@@ -55,6 +66,9 @@ class AGYWorkerManager:
 
     def list_active_runs(self) -> List[Dict[str, Any]]:
         return list(self._get_active_map().values())
+
+    def list_active_run_summaries(self) -> List[Dict[str, Any]]:
+        return [redis_bus.summarize_run(r) for r in self._get_active_map().values()]
 
     async def get_version(self) -> str:
         if self._version_cache:
@@ -376,7 +390,11 @@ class AGYWorkerManager:
                         pass
         return True
 
-    async def subscribe(self, chat_id: str) -> AsyncGenerator[Dict[str, Any], None]:
+    async def subscribe(
+        self,
+        chat_id: str,
+        is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
+    ) -> AsyncGenerator[Dict[str, Any], None]:
         aredis = redis_bus.get_async_redis()
         if not aredis:
             yield {"type": "idle", "chat_id": chat_id}
@@ -392,12 +410,47 @@ class AGYWorkerManager:
 
             yield snap
             if snap.get("status") not in ("running", "queued"):
-                yield {"type": "done", "run_id": snap.get("run_id"), "status": snap.get("status"), "error": snap.get("error")}
+                yield {
+                    "type": "done",
+                    "run_id": snap.get("run_id"),
+                    "status": snap.get("status"),
+                    "error": snap.get("error"),
+                }
                 return
 
             last_ping = time.monotonic()
-            while True:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            consecutive_err = 0
+            while not self._is_shutting_down():
+                if is_disconnected is not None:
+                    try:
+                        if await is_disconnected():
+                            break
+                    except Exception:
+                        break
+                try:
+                    msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    consecutive_err = 0
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    consecutive_err += 1
+                    logger.warning("Redis pubsub chat=%s error (%s): %s", chat_id, consecutive_err, exc)
+                    if consecutive_err >= 5:
+                        break
+                    await asyncio.sleep(0.5)
+                    try:
+                        await pubsub.unsubscribe(redis_bus.chat_channel(chat_id))
+                    except Exception:
+                        pass
+                    try:
+                        await pubsub.subscribe(redis_bus.chat_channel(chat_id))
+                        cur = self.get_active_run(chat_id)
+                        if cur:
+                            yield cur
+                    except Exception:
+                        pass
+                    continue
+
                 if msg and msg.get("type") == "message":
                     raw = msg.get("data")
                     try:
@@ -409,22 +462,50 @@ class AGYWorkerManager:
                         break
                     last_ping = time.monotonic()
                 else:
-                    if time.monotonic() - last_ping >= 10.0:
+                    if time.monotonic() - last_ping >= 5.0:
                         last_ping = time.monotonic()
                         cur = self.get_active_run(chat_id)
                         if not cur:
-                            yield {"type": "done", "chat_id": chat_id, "status": "done"}
+                            latest_msg = None
+                            try:
+                                msgs = db.list_messages(chat_id)
+                                if msgs and msgs[-1].get("role") == "assistant":
+                                    latest_msg = msgs[-1]
+                            except Exception:
+                                pass
+                            done_ev: Dict[str, Any] = {"type": "done", "chat_id": chat_id, "status": "done"}
+                            if latest_msg:
+                                done_ev["message"] = latest_msg
+                                done_ev["status"] = latest_msg.get("status") or "done"
+                            yield done_ev
                             break
-                        yield {"type": "ping", "ts": _now_iso(), "active_status": cur.get("active_status")}
+                        yield {
+                            "type": "ping",
+                            "ts": _now_iso(),
+                            "status": cur.get("status"),
+                            "active_status": cur.get("active_status"),
+                            "elapsed_seconds": cur.get("elapsed_seconds"),
+                            "steps_count": len(cur.get("steps") or []),
+                            "content_len": len(cur.get("content") or ""),
+                        }
         finally:
             try:
                 await pubsub.unsubscribe(redis_bus.chat_channel(chat_id))
+            except Exception:
+                pass
+            try:
                 await pubsub.aclose()
+            except Exception:
+                pass
+            try:
                 await aredis.aclose()
             except Exception:
                 pass
 
-    async def subscribe_global(self) -> AsyncGenerator[Dict[str, Any], None]:
+    async def subscribe_global(
+        self,
+        is_disconnected: Optional[Callable[[], Awaitable[bool]]] = None,
+    ) -> AsyncGenerator[Dict[str, Any], None]:
         """Global real-time status stream across ALL parallel chats via Redis Pub/Sub."""
         aredis = redis_bus.get_async_redis()
         if not aredis:
@@ -434,10 +515,33 @@ class AGYWorkerManager:
         pubsub = aredis.pubsub()
         try:
             await pubsub.subscribe(redis_bus.GLOBAL_CHANNEL)
-            yield {"type": "sync", "active_runs": self.list_active_runs(), "redis": True}
+            yield {"type": "sync", "active_runs": self.list_active_run_summaries(), "redis": True}
             last_ping = time.monotonic()
-            while True:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            consecutive_err = 0
+            while not self._is_shutting_down():
+                if is_disconnected is not None:
+                    try:
+                        if await is_disconnected():
+                            break
+                    except Exception:
+                        break
+                try:
+                    msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    consecutive_err = 0
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    consecutive_err += 1
+                    logger.warning("Redis pubsub global error (%s): %s", consecutive_err, exc)
+                    if consecutive_err >= 5:
+                        break
+                    await asyncio.sleep(0.5)
+                    try:
+                        await pubsub.subscribe(redis_bus.GLOBAL_CHANNEL)
+                    except Exception:
+                        pass
+                    continue
+
                 if msg and msg.get("type") == "message":
                     raw = msg.get("data")
                     try:
@@ -447,16 +551,21 @@ class AGYWorkerManager:
                     yield ev
                     last_ping = time.monotonic()
                 else:
-                    if time.monotonic() - last_ping >= 15.0:
+                    if time.monotonic() - last_ping >= 10.0:
                         last_ping = time.monotonic()
                         yield {"type": "ping", "ts": _now_iso(), "active_count": len(self.list_active_runs())}
         finally:
             try:
                 await pubsub.unsubscribe(redis_bus.GLOBAL_CHANNEL)
+            except Exception:
+                pass
+            try:
                 await pubsub.aclose()
+            except Exception:
+                pass
+            try:
                 await aredis.aclose()
             except Exception:
                 pass
-
 
 worker_manager = AGYWorkerManager()

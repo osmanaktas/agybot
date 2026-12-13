@@ -57,7 +57,33 @@ def get_sync_redis() -> Optional[redis.Redis]:
 def get_async_redis() -> Optional[aioredis.Redis]:
     if not REDIS_URL:
         return None
-    return aioredis.from_url(REDIS_URL, decode_responses=True, socket_connect_timeout=2, socket_timeout=10)
+    # Pub/Sub connections stay idle between events; never set a short socket_timeout.
+    return aioredis.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=3,
+        socket_timeout=None,
+        socket_keepalive=True,
+        health_check_interval=30,
+    )
+
+
+def summarize_run(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """Return lightweight run metadata without heavy steps/thinking/content payloads."""
+    steps = entry.get("steps")
+    return {
+        "chat_id": entry.get("chat_id"),
+        "run_id": entry.get("run_id"),
+        "status": entry.get("status"),
+        "active_status": entry.get("active_status"),
+        "started_at": entry.get("started_at"),
+        "elapsed_seconds": entry.get("elapsed_seconds"),
+        "steps_count": len(steps) if isinstance(steps, list) else int(entry.get("steps_count") or 0),
+        "tools_count": entry.get("tools_count") or 0,
+        "agy_conversation_id": entry.get("agy_conversation_id"),
+        "pid": entry.get("pid"),
+        "runner_pid": entry.get("runner_pid"),
+    }
 
 
 def check_redis_health() -> Dict[str, Any]:

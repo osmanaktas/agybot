@@ -40,63 +40,165 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
   return res.json() as Promise<T>
 }
 
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      resolve()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 export function streamChatEvents(
   chatId: string,
   onEvent: (ev: any) => void,
   onEnd?: () => void,
   onError?: (err: Error) => void,
+  onStatusChange?: (state: 'connected' | 'reconnecting') => void,
 ): AbortController {
   const ctrl = new AbortController()
-  const token = getToken()
+  const STALE_TIMEOUT_MS = 18000
 
   ;(async () => {
-    try {
-      const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/stream`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'text/event-stream',
-        },
-        signal: ctrl.signal,
-      })
-      if (res.status === 401) {
-        setToken('')
-        unauthorizedHandler?.()
-        throw new Error('Oturum süresi doldu')
-      }
-      if (!res.ok || !res.body) {
-        throw new Error(`Akış bağlantısı kurulamadı (${res.status})`)
+    let attempt = 0
+    let terminalReceived = false
+
+    while (!ctrl.signal.aborted && !terminalReceived) {
+      const token = getToken()
+      if (!token) {
+        onEnd?.()
+        return
       }
 
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
+      const attemptCtrl = new AbortController()
+      const forwardAbort = () => attemptCtrl.abort()
+      ctrl.signal.addEventListener('abort', forwardAbort, { once: true })
 
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const chunks = buffer.split('\n\n')
-        buffer = chunks.pop() || ''
+      let staleTimer: number | null = null
+      let abortedByWatchdog = false
+      const armWatchdog = () => {
+        if (staleTimer !== null) window.clearTimeout(staleTimer)
+        staleTimer = window.setTimeout(() => {
+          abortedByWatchdog = true
+          attemptCtrl.abort()
+        }, STALE_TIMEOUT_MS)
+      }
+      const clearWatchdog = () => {
+        if (staleTimer !== null) {
+          window.clearTimeout(staleTimer)
+          staleTimer = null
+        }
+      }
 
-        for (const chunk of chunks) {
-          for (const line of chunk.split('\n')) {
-            if (!line.startsWith('data:')) continue
-            const raw = line.slice(5).trim()
-            if (!raw) continue
-            try {
-              const parsed = JSON.parse(raw)
-              onEvent(parsed)
-            } catch {
-              // ignore malformed keepalive
+      try {
+        if (attempt > 0) {
+          onStatusChange?.('reconnecting')
+        }
+        armWatchdog()
+
+        const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/stream`, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'text/event-stream',
+            'Cache-Control': 'no-cache',
+          },
+          signal: attemptCtrl.signal,
+        })
+
+        if (res.status === 401) {
+          clearWatchdog()
+          setToken('')
+          unauthorizedHandler?.()
+          onError?.(new Error('Oturum süresi doldu'))
+          return
+        }
+        if (res.status === 404) {
+          clearWatchdog()
+          onEnd?.()
+          return
+        }
+        if (!res.ok || !res.body) {
+          throw new Error(`Akış bağlantısı kurulamadı (${res.status})`)
+        }
+
+        attempt = 0
+        onStatusChange?.('connected')
+
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        while (!ctrl.signal.aborted && !terminalReceived) {
+          armWatchdog()
+          const { done, value } = await reader.read()
+          if (done) break
+          armWatchdog()
+
+          buffer += decoder.decode(value, { stream: true })
+          const chunks = buffer.split(/\r?\n\r?\n/)
+          buffer = chunks.pop() || ''
+
+          for (const chunk of chunks) {
+            for (const line of chunk.split(/\r?\n/)) {
+              if (!line.startsWith('data:')) continue
+              const raw = line.slice(5).trim()
+              if (!raw) continue
+              try {
+                const parsed = JSON.parse(raw)
+                if (parsed?.type === 'done' || parsed?.type === 'error' || parsed?.type === 'idle') {
+                  terminalReceived = true
+                }
+                onEvent(parsed)
+              } catch {
+                // ignore malformed keepalive frame
+              }
             }
           }
         }
+
+        try {
+          reader.releaseLock()
+        } catch {
+          // ignore
+        }
+      } catch (err: any) {
+        if (ctrl.signal.aborted) {
+          clearWatchdog()
+          ctrl.signal.removeEventListener('abort', forwardAbort)
+          return
+        }
+        if (!abortedByWatchdog && err?.name === 'AbortError') {
+          clearWatchdog()
+          ctrl.signal.removeEventListener('abort', forwardAbort)
+          return
+        }
+        // Transient network / HTTP2 / watchdog timeout — auto-reconnect below
+      } finally {
+        clearWatchdog()
+        ctrl.signal.removeEventListener('abort', forwardAbort)
       }
+
+      if (terminalReceived || ctrl.signal.aborted) break
+
+      attempt += 1
+      onStatusChange?.('reconnecting')
+      const delayMs = abortedByWatchdog ? 350 : Math.min(4000, 600 * attempt)
+      await sleepAbortable(delayMs, ctrl.signal)
+    }
+
+    if (!ctrl.signal.aborted) {
       onEnd?.()
-    } catch (err: any) {
-      if (err?.name === 'AbortError') return
-      onError?.(err instanceof Error ? err : new Error(String(err)))
     }
   })()
 
@@ -170,22 +272,49 @@ export function streamGlobalEvents(
   onReconnect?: () => void,
 ): AbortController {
   const ctrl = new AbortController()
+  const STALE_TIMEOUT_MS = 28000
 
   ;(async () => {
     let attempt = 0
+    let connectedOnce = false
     while (!ctrl.signal.aborted) {
       const token = getToken()
       if (!token) break
+
+      const attemptCtrl = new AbortController()
+      const forwardAbort = () => attemptCtrl.abort()
+      ctrl.signal.addEventListener('abort', forwardAbort, { once: true })
+
+      let staleTimer: number | null = null
+      let abortedByWatchdog = false
+      const armWatchdog = () => {
+        if (staleTimer !== null) window.clearTimeout(staleTimer)
+        staleTimer = window.setTimeout(() => {
+          abortedByWatchdog = true
+          attemptCtrl.abort()
+        }, STALE_TIMEOUT_MS)
+      }
+      const clearWatchdog = () => {
+        if (staleTimer !== null) {
+          window.clearTimeout(staleTimer)
+          staleTimer = null
+        }
+      }
+
       try {
+        armWatchdog()
         const res = await fetch('/api/events', {
           method: 'GET',
+          cache: 'no-store',
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: 'text/event-stream',
+            'Cache-Control': 'no-cache',
           },
-          signal: ctrl.signal,
+          signal: attemptCtrl.signal,
         })
         if (res.status === 401) {
+          clearWatchdog()
           setToken('')
           unauthorizedHandler?.()
           break
@@ -193,7 +322,8 @@ export function streamGlobalEvents(
         if (!res.ok || !res.body) {
           throw new Error(`Global stream HTTP ${res.status}`)
         }
-        if (attempt > 0) onReconnect?.()
+        if (connectedOnce) onReconnect?.()
+        connectedOnce = true
         attempt = 0
 
         const reader = res.body.getReader()
@@ -201,13 +331,15 @@ export function streamGlobalEvents(
         let buffer = ''
 
         while (!ctrl.signal.aborted) {
+          armWatchdog()
           const { done, value } = await reader.read()
           if (done) break
+          armWatchdog()
           buffer += decoder.decode(value, { stream: true })
-          const chunks = buffer.split('\n\n')
+          const chunks = buffer.split(/\r?\n\r?\n/)
           buffer = chunks.pop() || ''
           for (const chunk of chunks) {
-            for (const line of chunk.split('\n')) {
+            for (const line of chunk.split(/\r?\n/)) {
               if (!line.startsWith('data:')) continue
               const raw = line.slice(5).trim()
               if (!raw) continue
@@ -219,11 +351,29 @@ export function streamGlobalEvents(
             }
           }
         }
+        try {
+          reader.releaseLock()
+        } catch {
+          // ignore
+        }
       } catch (err: any) {
-        if (err?.name === 'AbortError' || ctrl.signal.aborted) break
+        if (ctrl.signal.aborted) {
+          clearWatchdog()
+          ctrl.signal.removeEventListener('abort', forwardAbort)
+          break
+        }
+        if (!abortedByWatchdog && err?.name === 'AbortError') {
+          clearWatchdog()
+          ctrl.signal.removeEventListener('abort', forwardAbort)
+          break
+        }
+      } finally {
+        clearWatchdog()
+        ctrl.signal.removeEventListener('abort', forwardAbort)
       }
+      if (ctrl.signal.aborted) break
       attempt += 1
-      await new Promise((r) => setTimeout(r, Math.min(5000, 1000 * attempt)))
+      await sleepAbortable(abortedByWatchdog ? 500 : Math.min(5000, 1000 * attempt), ctrl.signal)
     }
   })()
 

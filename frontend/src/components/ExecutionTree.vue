@@ -78,6 +78,17 @@ const summaryHeadline = computed(() => {
 })
 
 const toolSteps = computed(() => (props.steps || []).filter((s) => s.kind === 'tool'))
+const MAX_STRIP_TOPICS = 6
+const MAX_STRIP_TOOLS = 12
+const visibleTopics = computed(() =>
+  effectiveTopics.value.length > MAX_STRIP_TOPICS
+    ? effectiveTopics.value.slice(-MAX_STRIP_TOPICS)
+    : effectiveTopics.value,
+)
+const hiddenToolsCount = computed(() => Math.max(0, toolSteps.value.length - MAX_STRIP_TOOLS))
+const visibleToolSteps = computed(() =>
+  hiddenToolsCount.value > 0 ? toolSteps.value.slice(-MAX_STRIP_TOOLS) : toolSteps.value,
+)
 
 function focusNode(stepId: string) {
   localExpanded.value = true
@@ -139,7 +150,16 @@ function hasNodeDetails(step: any): boolean {
 
     <div v-if="effectiveTopics.length || toolSteps.length" class="topic-strip">
       <button
-        v-for="(topic, idx) in effectiveTopics"
+        v-if="hiddenToolsCount > 0"
+        type="button"
+        class="topic-pill"
+        style="color: #94a3b8; border-style: dashed;"
+        @click="localExpanded = true"
+      >
+        {{ t.tree.earlierSteps(hiddenToolsCount) }}
+      </button>
+      <button
+        v-for="(topic, idx) in visibleTopics"
         :key="'t-' + idx"
         type="button"
         class="topic-pill"
@@ -149,7 +169,7 @@ function hasNodeDetails(step: any): boolean {
         💭 {{ topic }}
       </button>
       <button
-        v-for="ts in toolSteps"
+        v-for="ts in visibleToolSteps"
         :key="'s-' + ts.id"
         type="button"
         class="topic-pill"

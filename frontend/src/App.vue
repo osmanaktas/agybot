@@ -44,6 +44,7 @@ function handleSudoUpdated(st: any) {
 
 const streaming = reactive({
   active: false,
+  reconnecting: false,
   content: '',
   thinking: '',
   topics: [] as string[],
@@ -57,6 +58,10 @@ const streaming = reactive({
 
 let streamCtrl: AbortController | null = null
 let globalCtrl: AbortController | null = null
+let fallbackSyncTimer: number | null = null
+let lastStreamActivityAt = 0
+let lastResumeSyncAt = 0
+let syncingChatRest = false
 
 function syncUrl(view: 'chat' | 'chats', chatId: string | null, replace = false) {
   try {
@@ -141,30 +146,51 @@ function startGlobalSync() {
               : c,
           )
         }
-        if (activeChatId.value === ev.chat_id && !streaming.active) {
-          attachStream(ev.chat_id)
+        if (activeChatId.value === ev.chat_id) {
+          if (!streaming.active) {
+            attachStream(ev.chat_id)
+          } else {
+            if (ev.active_status && Date.now() - lastStreamActivityAt > 4000) {
+              streaming.activeStatus = ev.active_status
+            }
+            if (Date.now() - lastStreamActivityAt > 10000) {
+              attachStream(ev.chat_id, true)
+            }
+          }
         }
       } else if (ev.type === 'chat_done' || ev.type === 'chat_stopped' || ev.type === 'chat_error') {
         chats.value = chats.value.map((c) =>
           c.id === ev.chat_id ? { ...c, is_running: false, run_status: null, active_status: null } : c,
         )
         loadChats()
-        if (activeChatId.value === ev.chat_id && !streaming.active) {
-          selectChat(ev.chat_id, false)
+        if (activeChatId.value === ev.chat_id) {
+          syncActiveChatFromRest(ev.chat_id, false)
         }
       }
     },
     () => {
       loadChats()
-      if (activeChatId.value && currentView.value === 'chat') selectChat(activeChatId.value, false)
+      if (activeChatId.value && currentView.value === 'chat') {
+        syncActiveChatFromRest(activeChatId.value, true)
+      }
     },
   )
 }
 
+function stopFallbackSync() {
+  if (fallbackSyncTimer !== null) {
+    window.clearInterval(fallbackSyncTimer)
+    fallbackSyncTimer = null
+  }
+}
+
 function resetStream() {
+  stopFallbackSync()
   streamCtrl?.abort()
   streamCtrl = null
+  lastStreamActivityAt = 0
   streaming.active = false
+  streaming.reconnecting = false
   streaming.content = ''
   streaming.thinking = ''
   streaming.topics = []
@@ -174,6 +200,63 @@ function resetStream() {
   streaming.toolsCount = 0
   streaming.startedAt = null
   streaming.error = null
+}
+
+function applyRunSnapshot(snap: any) {
+  if (!snap) return
+  streaming.active = true
+  streaming.reconnecting = false
+  streaming.content = snap.content || ''
+  streaming.thinking = snap.thinking || ''
+  streaming.topics = Array.isArray(snap.topics) ? snap.topics : []
+  streaming.activeStatus = snap.active_status || t.value.chat.running
+  streaming.toolCalls = Array.isArray(snap.tool_calls) ? snap.tool_calls : []
+  streaming.steps = Array.isArray(snap.steps) ? snap.steps : []
+  streaming.toolsCount = snap.tools_count || 0
+  streaming.startedAt = snap.started_at || null
+  streaming.error = snap.error || null
+  if (snap.agy_conversation_id && activeChat.value) {
+    activeChat.value.agy_conversation_id = snap.agy_conversation_id
+  }
+}
+
+async function syncActiveChatFromRest(chatId: string, reattachIfStale = false) {
+  if (!chatId || activeChatId.value !== chatId || syncingChatRest) return
+  syncingChatRest = true
+  try {
+    const res = await apiFetch(`/api/chats/${encodeURIComponent(chatId)}`)
+    if (activeChatId.value !== chatId) return
+    activeChat.value = res.chat
+    messages.value = res.messages || []
+    brainFiles.value = res.brain_files || []
+
+    const run = res.active_run
+    if (run && (run.status === 'running' || run.status === 'queued')) {
+      applyRunSnapshot(run)
+      if (reattachIfStale && (!streamCtrl || Date.now() - lastStreamActivityAt > 8000)) {
+        attachStream(chatId, true)
+      }
+    } else if (streaming.active) {
+      resetStream()
+      loadChats()
+      loadOverview(res.chat?.workspace)
+    }
+  } catch {
+    // ignore transient poll failures
+  } finally {
+    syncingChatRest = false
+  }
+}
+
+function handleResumeSync() {
+  if (!authenticated.value || document.visibilityState === 'hidden') return
+  const now = Date.now()
+  if (now - lastResumeSyncAt < 1500) return
+  lastResumeSyncAt = now
+  loadChats().catch(() => {})
+  if (activeChatId.value && currentView.value === 'chat') {
+    syncActiveChatFromRest(activeChatId.value, true)
+  }
 }
 
 function upsertLiveStep(step: any) {
@@ -297,7 +380,8 @@ async function selectChat(chatId: string, pushUrl = true) {
   loadOverview(res.chat.workspace)
 
   if (res.active_run && (res.active_run.status === 'running' || res.active_run.status === 'queued')) {
-    attachStream(chatId)
+    applyRunSnapshot(res.active_run)
+    attachStream(chatId, true)
   }
 }
 
@@ -349,33 +433,54 @@ async function updateActiveChat(fields: Record<string, any>) {
   if (fields.workspace) loadOverview(fields.workspace)
 }
 
-function attachStream(chatId: string) {
-  resetStream()
+function attachStream(chatId: string, preserveUI = false) {
+  if (!preserveUI) {
+    resetStream()
+    streaming.activeStatus = t.value.chat.preparing
+  } else {
+    stopFallbackSync()
+    streamCtrl?.abort()
+    streamCtrl = null
+  }
   streaming.active = true
-  streaming.activeStatus = t.value.chat.preparing
+  lastStreamActivityAt = Date.now()
+
+  // Safety-net REST fallback ONLY when SSE has been silent >7.5s (e.g. proxy buffering or mobile sleep)
+  fallbackSyncTimer = window.setInterval(() => {
+    if (!streaming.active || activeChatId.value !== chatId) {
+      stopFallbackSync()
+      return
+    }
+    if (Date.now() - lastStreamActivityAt > 7500) {
+      syncActiveChatFromRest(chatId, false)
+    }
+  }, 5000)
+
   streamCtrl = streamChatEvents(
     chatId,
     (ev) => {
       if (activeChatId.value !== chatId) return
+      lastStreamActivityAt = Date.now()
+      streaming.reconnecting = false
+
       if (ev.active_status) streaming.activeStatus = ev.active_status
       if (Array.isArray(ev.topics)) streaming.topics = ev.topics
 
       if (ev.type === 'snapshot') {
-        streaming.content = ev.content || ''
-        streaming.thinking = ev.thinking || ''
-        streaming.topics = ev.topics || []
-        streaming.activeStatus = ev.active_status || t.value.chat.running
-        streaming.toolCalls = ev.tool_calls || []
-        streaming.steps = ev.steps || []
-        streaming.toolsCount = ev.tools_count || 0
-        streaming.startedAt = ev.started_at || null
-        if (ev.agy_conversation_id && activeChat.value) {
-          activeChat.value.agy_conversation_id = ev.agy_conversation_id
-        }
+        applyRunSnapshot(ev)
       } else if (ev.type === 'init') {
         streaming.toolsCount = ev.tools_count || 0
         if (ev.conversation_id && activeChat.value) {
           activeChat.value.agy_conversation_id = ev.conversation_id
+        }
+      } else if (ev.type === 'status_update') {
+        if (ev.active_status) streaming.activeStatus = ev.active_status
+      } else if (ev.type === 'ping') {
+        if (ev.active_status) streaming.activeStatus = ev.active_status
+        const remoteSteps = Number(ev.steps_count || 0)
+        const remoteContentLen = Number(ev.content_len || 0)
+        if (remoteSteps > streaming.steps.length + 1 || remoteContentLen > streaming.content.length + 24) {
+          syncActiveChatFromRest(chatId, false)
         }
       } else if (ev.type === 'step_upsert' && ev.step) {
         upsertLiveStep(ev.step)
@@ -400,23 +505,31 @@ function attachStream(chatId: string) {
         if (ev.message) {
           const exists = messages.value.some((m) => m.id === ev.message.id)
           if (!exists) messages.value = [...messages.value, ev.message]
+          resetStream()
+          loadChats()
+          loadOverview(activeChat.value?.workspace)
+        } else {
+          resetStream()
+          loadChats()
+          syncActiveChatFromRest(chatId, false)
         }
-        resetStream()
-        loadChats()
-        loadOverview(activeChat.value?.workspace)
       } else if (ev.type === 'idle') {
         resetStream()
+        syncActiveChatFromRest(chatId, false)
       }
     },
     () => {
-      if (streaming.active) {
-        resetStream()
-        if (activeChatId.value) selectChat(activeChatId.value, false)
+      if (streaming.active && activeChatId.value === chatId) {
+        syncActiveChatFromRest(chatId, true)
       }
     },
     (err) => {
       streaming.error = err.message
       resetStream()
+    },
+    (state) => {
+      if (activeChatId.value !== chatId) return
+      streaming.reconnecting = state === 'reconnecting'
     },
   )
 }
@@ -430,8 +543,8 @@ async function sendPrompt(payload: { prompt: string; upload_ids?: string[]; mode
   })
   activeChat.value = res.chat
   messages.value = [...messages.value, res.user_message]
-  await loadChats()
   attachStream(chatId)
+  loadChats().catch(() => {})
 }
 
 async function quickStart(payload: { prompt: string; upload_ids?: string[] }) {
@@ -451,6 +564,9 @@ async function stopActiveRun() {
 
 onMounted(async () => {
   window.addEventListener('popstate', handlePopState)
+  document.addEventListener('visibilitychange', handleResumeSync)
+  window.addEventListener('online', handleResumeSync)
+  window.addEventListener('focus', handleResumeSync)
   const tok = getToken()
   if (tok) {
     try {
@@ -466,6 +582,9 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('popstate', handlePopState)
+  document.removeEventListener('visibilitychange', handleResumeSync)
+  window.removeEventListener('online', handleResumeSync)
+  window.removeEventListener('focus', handleResumeSync)
   resetStream()
   globalCtrl?.abort()
 })

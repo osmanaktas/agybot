@@ -6,7 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -37,15 +37,17 @@ async def lifespan(_app: FastAPI):
         sudo_vault.ensure_sudo_helpers()
     except Exception as exc:
         logger.warning("Failed to initialize sudo helper scripts: %s", exc)
+    worker_manager.reset_shutdown()
     sweeper = asyncio.create_task(_periodic_upload_sweeper())
     logger.info("AGYBot backend initialized (Granian ASGI)")
     try:
         yield
     finally:
+        worker_manager.signal_shutdown()
         sweeper.cancel()
 
 
-app = FastAPI(title="AGYBot Control Panel API", version="1.7.0", lifespan=lifespan)
+app = FastAPI(title="AGYBot Control Panel API", version="1.7.1", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -103,20 +105,28 @@ async def health() -> Dict[str, Any]:
     }
 
 
+SSE_HEADERS = {
+    "Cache-Control": "no-cache, no-store, no-transform, must-revalidate",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+    "Content-Encoding": "identity",
+}
+
+
 @app.get("/api/events")
-async def global_events(_user: Dict[str, Any] = Depends(require_auth)) -> StreamingResponse:
+async def global_events(
+    request: Request,
+    _user: Dict[str, Any] = Depends(require_auth),
+) -> StreamingResponse:
     async def _gen():
-        async for ev in worker_manager.subscribe_global():
+        yield ": connected\n\n"
+        async for ev in worker_manager.subscribe_global(is_disconnected=request.is_disconnected):
             yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
         _gen(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers=SSE_HEADERS,
     )
 
 
@@ -459,6 +469,7 @@ async def send_message(
 @app.get("/api/chats/{chat_id}/stream")
 async def stream_chat(
     chat_id: str,
+    request: Request,
     _user: Dict[str, Any] = Depends(require_auth),
 ) -> StreamingResponse:
     chat = db.get_chat(chat_id)
@@ -466,18 +477,15 @@ async def stream_chat(
         raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
 
     async def _gen():
-        async for ev in worker_manager.subscribe(chat_id):
+        yield ": connected\n\n"
+        async for ev in worker_manager.subscribe(chat_id, is_disconnected=request.is_disconnected):
             payload = json.dumps(ev, ensure_ascii=False)
             yield f"data: {payload}\n\n"
 
     return StreamingResponse(
         _gen(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers=SSE_HEADERS,
     )
 
 

@@ -184,6 +184,7 @@ const messages = {
       cleanedTooltip: 'Geçici dosya sunucudan silindi',
       tempTag: 'geçici',
       working: 'AGY çalışıyor',
+      reconnecting: 'Yeniden bağlanıyor...',
       toolsWord: 'araç',
       stop: 'Durdur',
       thinking: 'Düşünüyor...',
@@ -224,6 +225,7 @@ const messages = {
       parameters: 'Parametreler',
       outputChars: (n: number) => `Çıktı (${n} karakter)`,
       waitingSteps: 'Adım ayrıntıları bekleniyor...',
+      earlierSteps: (n: number) => `+${n} önceki adım`,
     },
     inspector: {
       title: 'AGY Ajan & Yetki Denetçisi',
@@ -424,6 +426,7 @@ const messages = {
       cleanedTooltip: 'Temporary file deleted from server',
       tempTag: 'temp',
       working: 'AGY is working',
+      reconnecting: 'Reconnecting...',
       toolsWord: 'tools',
       stop: 'Stop',
       thinking: 'Thinking...',
@@ -464,6 +467,7 @@ const messages = {
       parameters: 'Parameters',
       outputChars: (n: number) => `Output (${n} chars)`,
       waitingSteps: 'Waiting for step details...',
+      earlierSteps: (n: number) => `+${n} earlier steps`,
     },
     inspector: {
       title: 'AGY Agent & Permissions',

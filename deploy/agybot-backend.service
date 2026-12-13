@@ -15,7 +15,7 @@ Environment=HOME=/home/YOUR_USER
 Environment=PYTHONUNBUFFERED=1
 # Forces libc DNS resolution (IPv4 preference) to avoid IPv6 403 blocks on cloud VPS hosts
 Environment=GODEBUG=netdns=cgo
-ExecStart=/path/to/agybot/backend/.venv/bin/granian app.main:app --interface asgi --host 127.0.0.1 --port 8190 --workers 1 --http auto
+ExecStart=/path/to/agybot/backend/.venv/bin/granian app.main:app --interface asgi --host 127.0.0.1 --port 8190 --workers 1 --http auto --workers-kill-timeout 5
 # CRITICAL: Keep KillMode=process so restarting the backend NEVER kills detached running AGY chats!
 KillMode=process
 Restart=always

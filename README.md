@@ -41,7 +41,7 @@ Want a **GrokBot / OpenBot-style remote AI coding workspace** on your own domain
 
 ## Features
 
-- **Real-Time `stream-json` AGY Worker:** Streams tokens, live tool calls (`ACTIVE` → `DONE` with parameters, outputs, and duration), and thinking topic headings extracted live from `agy`'s session transcript.
+- **Real-Time Self-Healing `stream-json` SSE Worker:** Streams tokens, live tool calls (`ACTIVE` → `DONE` with parameters, outputs, and duration), and thinking topic headings with automatic SSE reconnection, 18s stale-stream watchdog, tab/screen resume sync (`visibilitychange`/`online`), REST fallback safety net, and Cloudflare `no-transform` headers.
 - **Interactive Execution Tree (`Show Details` / `Ctrl+O`):** Toggle compact vs. full tree view globally with `Ctrl+O` or per-message with `+` / `−` buttons directly inside chat.
 - **Multi-File Document, PDF, Image & Video Analysis (Auto-Cleaned Temp Storage):** Attach up to 20 files per message — images, videos, **PDFs**, Office documents (`DOCX`, `XLSX`, `PPTX`), text/Markdown, structured data (`CSV`, `JSON`, `YAML`, `XML`, `LOG`), and source code — with live `0–100%` upload progress bars. Files stream to a temporary folder, are passed to `agy` via `--add-dir`, and are **automatically deleted from disk the instant `agy` finishes evaluating them** (plus a 60-minute orphan TTL sweeper).
 - **Full Session Management & Dedicated Recent Chats Page:** Clean navigation sidebar links directly to a dedicated, searchable, filterable **Recent Chats** page (`/?view=chats`) with project filters, live running status cards, new-tab deep links (`/?chat=<id>`), and a built-in **Terminal AGY Sessions** importer tab (`--conversation <uuid>`).

@@ -29,6 +29,7 @@ const props = defineProps<{
   messages: any[]
   streaming: {
     active: boolean
+    reconnecting?: boolean
     content: string
     thinking: string
     topics: string[]
@@ -131,17 +132,20 @@ function fmtSize(bytes: number): string {
   return `${bytes} B`
 }
 
-function scrollToBottom() {
+function scrollToBottom(force = false) {
   nextTick(() => {
-    if (scrollEl.value) {
-      scrollEl.value.scrollTop = scrollEl.value.scrollHeight
+    const el = scrollEl.value
+    if (!el) return
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (force || distFromBottom < 220) {
+      el.scrollTop = el.scrollHeight
     }
   })
 }
 
-watch(() => props.messages.length, scrollToBottom)
-watch(() => props.streaming.content, scrollToBottom)
-watch(() => props.streaming.steps.length, scrollToBottom)
+watch(() => props.messages.length, () => scrollToBottom(true))
+watch(() => props.streaming.content, () => scrollToBottom(false))
+watch(() => props.streaming.steps.length, () => scrollToBottom(false))
 
 function autoResizeTextarea() {
   const el = textareaEl.value
@@ -676,7 +680,7 @@ function confirmDeleteActive() {
             <div class="msg-header">
               <span class="streaming-badge">
                 <span class="pulse-dot running"></span>
-                {{ t.chat.working }}{{ streaming.toolsCount ? ` · ${streaming.toolsCount} ${t.chat.toolsWord}` : '' }}
+                {{ streaming.reconnecting ? t.chat.reconnecting : t.chat.working }}{{ streaming.steps.length ? ` · ${streaming.steps.length} ${t.tree.stepsWord}` : streaming.toolsCount ? ` · ${streaming.toolsCount} ${t.chat.toolsWord}` : '' }}
               </span>
               <button class="btn btn-danger btn-xs" @click="emit('stop')">
                 ■ {{ t.chat.stop }}

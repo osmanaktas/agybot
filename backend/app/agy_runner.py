@@ -81,6 +81,7 @@ def _build_env(cwd: str) -> Dict[str, str]:
     env["USER"] = LINUX_USER
     env["WORKSPACE_DIR"] = cwd
     env["PYTHONUNBUFFERED"] = "1"
+    env["AGYBOT_MANAGED"] = "1"
     if sudo_vault.has_sudo_password():
         env["SUDO_ASKPASS"] = str(sudo_vault.ASKPASS_SCRIPT)
     else:
@@ -224,6 +225,8 @@ class DetachedRunContext:
         self.proc: Optional[asyncio.subprocess.Process] = None
         self.rclient = redis_bus.get_sync_redis()
         self._last_sync_mono: float = 0.0
+        self._active_tool_steps: Set[int] = set()
+        self._last_tool_done_mono: float = 0.0
 
     def snapshot(self) -> Dict[str, Any]:
         return {
@@ -286,7 +289,7 @@ class DetachedRunContext:
         if not found:
             self.steps.append(merged)
         self.emit(
-            {"type": "step_upsert", "step": merged, "active_status": self.active_status, "topics": self.topics},
+            {"type": "step_upsert", "step": merged, "active_status": self.active_status},
             sync=True,
             global_kind="chat_progress",
         )
@@ -453,7 +456,25 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                             pass
                 break
             _sync_transcript_thinking(ctx, seen_steps, baseline_ref["min_step"])
-            ctx.sync_redis(force=False)
+            if (
+                ctx.status == "running"
+                and not ctx._active_tool_steps
+                and ctx._last_tool_done_mono > 0
+                and ctx.active_status.startswith("Tamamlandı · ")
+                and (time.monotonic() - ctx._last_tool_done_mono) >= 2.5
+            ):
+                ctx.active_status = "Düşünüyor · sonraki adım planlanıyor..."
+                ctx.emit(
+                    {
+                        "type": "status_update",
+                        "active_status": ctx.active_status,
+                        "elapsed_seconds": round(time.monotonic() - ctx.started_mono, 1),
+                    },
+                    sync=True,
+                    global_kind="chat_progress",
+                )
+            else:
+                ctx.sync_redis(force=False)
             await asyncio.sleep(0.4)
 
     seen_thinking_steps: Set[int] = set()
@@ -630,7 +651,16 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                     dur = su.get("duration_seconds")
                     summary = _summarize_tool_call(tname, params)
 
-                    ctx.active_status = f"Araç çalışıyor · {summary}" if state == "ACTIVE" else f"Tamamlandı · {summary}"
+                    if state == "ACTIVE":
+                        if isinstance(sidx, int):
+                            ctx._active_tool_steps.add(sidx)
+                        ctx._last_tool_done_mono = 0.0
+                        ctx.active_status = f"Araç çalışıyor · {summary}"
+                    else:
+                        if isinstance(sidx, int):
+                            ctx._active_tool_steps.discard(sidx)
+                        ctx._last_tool_done_mono = time.monotonic()
+                        ctx.active_status = f"Tamamlandı · {summary}"
                     step_obj = {
                         "id": f"tool-{sidx}",
                         "step_index": sidx,
