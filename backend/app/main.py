@@ -41,7 +41,7 @@ async def lifespan(_app: FastAPI):
         sweeper.cancel()
 
 
-app = FastAPI(title="AGYBot Control Panel API", version="1.3.0", lifespan=lifespan)
+app = FastAPI(title="AGYBot Control Panel API", version="1.6.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -368,9 +368,9 @@ async def send_message(
     resolved_atts = uploads.resolve_uploads(body.upload_ids) if body.upload_ids else []
     prompt_text = body.prompt.strip()
     if not prompt_text and not resolved_atts:
-        raise HTTPException(status_code=400, detail="Mesaj veya medya dosyası gerekli.")
+        raise HTTPException(status_code=400, detail="Mesaj veya dosya gerekli.")
     if not prompt_text:
-        prompt_text = "Ekli resim/video dosyasını incele ve ayrıntılı analiz et."
+        prompt_text = "Ekli dosyaları incele ve ayrıntılı analiz et."
 
     updates: Dict[str, Any] = {}
     if body.model is not None:
@@ -381,7 +381,7 @@ async def send_message(
         updates["mode"] = body.mode
     if chat["title"] == "Yeni Sohbet":
         clean_title = prompt_text.splitlines()[0][:64]
-        updates["title"] = clean_title or "Medya İnceleme"
+        updates["title"] = clean_title or "Dosya İnceleme"
     if updates:
         chat = db.update_chat(chat_id, **updates) or chat
 

@@ -160,10 +160,16 @@ def _compose_prompt_with_attachments(prompt: str, attachments: List[Dict[str, An
     if not attachments:
         return prompt
     lines = [
-        "[Ekli Geçici Medya Dosyaları — Lütfen bunları read_file/view_file aracınla doğrudan incele (işlem bittiğinde sunucudan otomatik silinecek):]"
+        "[Attached Temporary Files — Please inspect/read them directly with your read_file/view_file tool (or python parser for Office docs like docx/xlsx); they will be deleted automatically when this turn finishes:]"
     ]
+    kind_labels = {
+        "image": "Image",
+        "video": "Video",
+        "pdf": "PDF",
+        "document": "Document",
+    }
     for att in attachments:
-        kind = "Resim" if att.get("media_type") == "image" else "Video"
+        kind = kind_labels.get(att.get("media_type") or "", "File")
         lines.append(
             f"- {kind}: {att['path']} ({att.get('mime', '')}, {_fmt_bytes(int(att.get('size_bytes', 0)))})"
         )
@@ -481,7 +487,7 @@ async def run_spec(spec: Dict[str, Any]) -> None:
                     "step_index": -2,
                     "kind": "init",
                     "state": "DONE",
-                    "title": f"Geçici medya eklendi ({len(ctx.attachments)} dosya)",
+                    "title": f"Geçici dosya eklendi ({len(ctx.attachments)} dosya)",
                     "detail": names,
                 }
             )

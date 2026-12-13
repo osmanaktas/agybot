@@ -1075,8 +1075,8 @@ a {
   background: radial-gradient(circle, rgba(56, 189, 248, 0.14) 0%, rgba(16, 185, 129, 0.04) 55%, transparent 75%);
 }
 .empty-state h2 {
-  margin: 0 0 8px;
-  font-size: 1.38rem;
+  margin: 0 0 20px;
+  font-size: 1.42rem;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -1276,11 +1276,11 @@ a {
 .composer-box {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
+  gap: 8px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 10px 11px;
+  padding: 7px 8px;
 }
 .composer-box:focus-within {
   border-color: var(--accent);
@@ -1293,14 +1293,16 @@ a {
   resize: none;
   font-size: 0.96rem;
   line-height: 1.5;
-  padding: 4px 2px;
-  min-height: 6.4rem;
+  padding: 9px 4px;
+  height: 42px;
+  min-height: 42px;
   max-height: 280px;
+  overflow-y: auto;
   color: var(--text);
 }
 .composer-icon-send-btn {
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border-radius: 11px;
   flex-shrink: 0;
@@ -1824,8 +1826,8 @@ a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border-radius: 11px;
   background: var(--bg-card);
@@ -1889,10 +1891,27 @@ a {
   flex-shrink: 0;
   background: #0a0e14;
 }
-.upload-thumb-vid {
-  display: grid;
-  place-items: center;
-  font-size: 1.15rem;
+.upload-thumb-doc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.upload-thumb-doc.type-pdf {
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.08);
+}
+.upload-thumb-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+.upload-thumb-ext {
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
 }
 .upload-info {
   min-width: 0;

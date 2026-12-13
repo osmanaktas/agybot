@@ -17,9 +17,52 @@ from .config import MAX_UPLOAD_MB, TMP_UPLOAD_DIR, TMP_UPLOAD_TTL_MINUTES
 
 logger = logging.getLogger("agybot.uploads")
 
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".avif"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".avif", ".svg"}
 VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".3gp"}
-ALLOWED_EXTS = IMAGE_EXTS | VIDEO_EXTS
+PDF_EXTS = {".pdf"}
+DOC_EXTS = {
+    # Documents, spreadsheets, presentations
+    ".txt", ".md", ".markdown", ".rst", ".rtf", ".csv", ".tsv",
+    ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".epub", ".tex",
+    # Structured data, configs, logs
+    ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".xml", ".ini", ".cfg", ".conf",
+    ".env", ".log", ".properties", ".ics", ".vcf", ".diff", ".patch",
+    # Web & source code
+    ".html", ".htm", ".css", ".scss", ".less", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+    ".vue", ".svelte", ".py", ".rb", ".php", ".go", ".rs", ".java", ".kt", ".swift",
+    ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".sql", ".sh", ".bash", ".zsh", ".ps1",
+    ".graphql", ".proto", ".tf", ".hcl",
+}
+ALLOWED_EXTS = IMAGE_EXTS | VIDEO_EXTS | PDF_EXTS | DOC_EXTS
+BLOCKED_EXTS = {
+    ".exe", ".dll", ".so", ".dylib", ".msi", ".dmg", ".iso", ".apk", ".deb", ".rpm",
+    ".com", ".bat", ".cmd", ".bin", ".img",
+}
+ALLOWED_DOC_MIMES = {
+    "application/pdf",
+    "application/json",
+    "application/ld+json",
+    "application/xml",
+    "application/rtf",
+    "application/javascript",
+    "application/x-javascript",
+    "application/typescript",
+    "application/x-yaml",
+    "application/yaml",
+    "application/toml",
+    "application/sql",
+    "application/x-sh",
+    "application/msword",
+    "application/vnd.ms-excel",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/epub+zip",
+}
+
 UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 CHUNK_SIZE = 1024 * 1024  # 1 MiB streaming chunks
 
@@ -28,11 +71,11 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _safe_filename(raw: str, fallback_ext: str = ".bin") -> str:
-    base = Path(raw or "media").name
+def _safe_filename(raw: str, fallback_ext: str = ".txt") -> str:
+    base = Path(raw or "file").name
     clean = re.sub(r"[^A-Za-z0-9._-]", "_", base).strip("._")
     if not clean:
-        clean = f"media{fallback_ext}"
+        clean = f"file{fallback_ext}"
     if len(clean) > 100:
         stem = Path(clean).stem[:80]
         ext = Path(clean).suffix[:16]
@@ -40,7 +83,7 @@ def _safe_filename(raw: str, fallback_ext: str = ".bin") -> str:
     return clean
 
 
-def _classify_media(filename: str, content_type: str) -> tuple[str, str]:
+def _classify_upload(filename: str, content_type: str) -> tuple[str, str]:
     ext = Path(filename or "").suffix.lower()
     mime = (content_type or "").split(";")[0].strip().lower()
     if not mime or mime == "application/octet-stream":
@@ -48,25 +91,46 @@ def _classify_media(filename: str, content_type: str) -> tuple[str, str]:
         if guessed:
             mime = guessed.lower()
 
+    if ext in BLOCKED_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Çalıştırılabilir veya ikili sistem dosyaları yüklenemez / Executable binaries are not allowed.",
+        )
+
     if ext in IMAGE_EXTS or mime.startswith("image/"):
         return "image", mime or "image/jpeg"
     if ext in VIDEO_EXTS or mime.startswith("video/"):
         return "video", mime or "video/mp4"
+    if ext in PDF_EXTS or mime == "application/pdf":
+        return "pdf", "application/pdf"
+    if ext in DOC_EXTS or mime.startswith("text/") or mime in ALLOWED_DOC_MIMES:
+        return "document", mime or "text/plain"
+
     raise HTTPException(
         status_code=400,
-        detail="Yalnızca resim (JPG, PNG, WEBP, GIF) ve video (MP4, WEBM, MOV, MKV) dosyaları desteklenir.",
+        detail=(
+            "Desteklenmeyen dosya türü. Resim, video, PDF, belge (DOCX, XLSX, TXT, MD, CSV, JSON, YAML, XML, LOG) "
+            "ve kaynak kod dosyaları desteklenir."
+        ),
     )
 
 
 async def save_temp_upload(file: UploadFile) -> Dict[str, Any]:
-    """Streams an uploaded image/video to a temporary isolated directory."""
+    """Streams an uploaded image, video, PDF, or readable document to a temporary isolated directory."""
     TMP_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     orig_name = file.filename or "upload"
-    media_type, mime = _classify_media(orig_name, file.content_type or "")
+    media_type, mime = _classify_upload(orig_name, file.content_type or "")
 
-    fallback_ext = ".jpg" if media_type == "image" else ".mp4"
+    fallback_ext = {
+        "image": ".jpg",
+        "video": ".mp4",
+        "pdf": ".pdf",
+        "document": ".txt",
+    }.get(media_type, ".txt")
+
     safe_name = _safe_filename(orig_name, fallback_ext)
-    if Path(safe_name).suffix.lower() not in ALLOWED_EXTS:
+    ext_lower = Path(safe_name).suffix.lower()
+    if not ext_lower or ext_lower in BLOCKED_EXTS:
         safe_name = f"{safe_name}{fallback_ext}"
 
     upload_id = uuid.uuid4().hex[:16]

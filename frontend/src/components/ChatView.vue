@@ -15,7 +15,7 @@ interface PendingAttachment {
   uploadId: string | null
   name: string
   sizeBytes: number
-  mediaType: 'image' | 'video'
+  mediaType: 'image' | 'video' | 'pdf' | 'document'
   previewUrl: string | null
   status: 'uploading' | 'ready' | 'error'
   progress: number
@@ -62,6 +62,7 @@ const { locale, t, setLocale } = useI18n()
 
 const draft = ref('')
 const scrollEl = ref<HTMLElement | null>(null)
+const textareaEl = ref<HTMLTextAreaElement | null>(null)
 const fileInputEl = ref<HTMLInputElement | null>(null)
 const settingsMenuRef = ref<HTMLElement | null>(null)
 const settingsOpen = ref(false)
@@ -137,6 +138,34 @@ watch(() => props.messages.length, scrollToBottom)
 watch(() => props.streaming.content, scrollToBottom)
 watch(() => props.streaming.steps.length, scrollToBottom)
 
+function autoResizeTextarea() {
+  const el = textareaEl.value
+  if (!el) return
+  el.style.height = 'auto'
+  const maxH = 280
+  const next = Math.min(el.scrollHeight, maxH)
+  el.style.height = `${Math.max(42, next)}px`
+}
+
+watch(draft, () => {
+  nextTick(autoResizeTextarea)
+})
+
+function mediaIcon(mediaType?: string): string {
+  if (mediaType === 'video') return '🎬'
+  if (mediaType === 'image') return '🖼'
+  if (mediaType === 'pdf') return '📕'
+  return '📄'
+}
+
+function fileExtBadge(name: string, mediaType?: string): string {
+  const idx = name.lastIndexOf('.')
+  if (idx > 0 && idx < name.length - 1) {
+    return name.slice(idx + 1, idx + 6).toUpperCase()
+  }
+  return mediaType === 'pdf' ? 'PDF' : 'FILE'
+}
+
 function handleGlobalKeydown(e: KeyboardEvent) {
   if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'o') {
     e.preventDefault()
@@ -184,20 +213,47 @@ function triggerFilePicker() {
   fileInputEl.value?.click()
 }
 
+const ALLOWED_FILE_EXT_RE =
+  /\.(jpe?g|png|webp|gif|bmp|heic|avif|svg|mp4|webm|mov|m4v|mkv|avi|3gp|pdf|txt|md|markdown|rst|rtf|csv|tsv|doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp|epub|tex|json|jsonl|ndjson|yaml|yml|toml|xml|ini|cfg|conf|env|log|properties|ics|vcf|diff|patch|html|htm|css|scss|less|js|mjs|cjs|jsx|ts|tsx|vue|svelte|py|rb|php|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|sql|sh|bash|zsh|ps1|graphql|proto|tf|hcl)$/i
+const BLOCKED_FILE_EXT_RE = /\.(exe|dll|so|dylib|msi|dmg|iso|apk|deb|rpm|com|bat|cmd|bin|img)$/i
+
+const FILE_ACCEPT_ATTR =
+  'image/*,video/*,.pdf,.txt,.md,.markdown,.rst,.rtf,.csv,.tsv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.epub,.tex,.json,.jsonl,.yaml,.yml,.toml,.xml,.ini,.cfg,.conf,.env,.log,.html,.htm,.css,.scss,.js,.jsx,.ts,.tsx,.vue,.py,.rb,.php,.go,.rs,.java,.kt,.swift,.c,.cpp,.h,.cs,.sql,.sh,.diff,.patch'
+
 function enqueueFiles(files: FileList | File[]) {
   const arr = Array.from(files || [])
   for (const file of arr) {
-    const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|heic|avif)$/i.test(file.name)
+    const isBlocked = BLOCKED_FILE_EXT_RE.test(file.name)
+    const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|heic|avif|svg)$/i.test(file.name)
     const isVid = file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|avi|3gp)$/i.test(file.name)
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name)
+    const isDoc =
+      !isBlocked &&
+      (file.type.startsWith('text/') ||
+        ALLOWED_FILE_EXT_RE.test(file.name) ||
+        file.type.includes('json') ||
+        file.type.includes('xml') ||
+        file.type.includes('officedocument') ||
+        file.type.includes('msword') ||
+        file.type.includes('ms-excel') ||
+        file.type.includes('ms-powerpoint'))
+
     const localId = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
     const previewUrl = isImg ? URL.createObjectURL(file) : null
+    const detectedType: PendingAttachment['mediaType'] = isImg
+      ? 'image'
+      : isVid
+        ? 'video'
+        : isPdf
+          ? 'pdf'
+          : 'document'
 
     const item: PendingAttachment = {
       localId,
       uploadId: null,
       name: file.name,
       sizeBytes: file.size,
-      mediaType: isVid && !isImg ? 'video' : 'image',
+      mediaType: detectedType,
       previewUrl,
       status: 'uploading',
       progress: 0,
@@ -205,7 +261,7 @@ function enqueueFiles(files: FileList | File[]) {
       error: null,
     }
 
-    if (!isImg && !isVid) {
+    if (isBlocked || (!isImg && !isVid && !isPdf && !isDoc)) {
       item.status = 'error'
       item.error = t.value.chat.onlyMediaSupported
       pendingFiles.value.push(item)
@@ -537,10 +593,6 @@ function confirmDeleteActive() {
           <BotLogo :size="80" :animated="true" :glow="true" uid="empty-hint" />
         </div>
         <h2>{{ t.chat.emptyTitle }}</h2>
-        <p>
-          {{ t.chat.emptyDescStart }} <code>agy</code> {{ t.chat.emptyDescMid }}
-          <strong>{{ t.chat.emptyDescStrong }}</strong> {{ t.chat.emptyDescEnd }}
-        </p>
         <div class="quick-grid">
           <button
             v-for="qp in t.chat.quickPrompts"
@@ -559,7 +611,7 @@ function confirmDeleteActive() {
             <template v-if="msg.role === 'user'">
               <div v-if="msg.attachments && msg.attachments.length" class="msg-atts">
                 <span v-for="att in msg.attachments" :key="att.id" class="msg-att-chip">
-                  <span>{{ att.media_type === 'video' ? '🎬' : '🖼' }}</span>
+                  <span>{{ mediaIcon(att.media_type) }}</span>
                   <span class="msg-att-name">{{ att.name }}</span>
                   <span class="msg-att-size">{{ fmtSize(att.size_bytes) }}</span>
                   <span v-if="att.cleaned" class="att-cleaned-tag" :title="t.chat.cleanedTooltip">{{ t.chat.cleanedTag }}</span>
@@ -633,7 +685,7 @@ function confirmDeleteActive() {
         <input
           ref="fileInputEl"
           type="file"
-          accept="image/*,video/*"
+          :accept="FILE_ACCEPT_ATTR"
           multiple
           hidden
           @change="onFileInputChange"
@@ -659,8 +711,9 @@ function confirmDeleteActive() {
               :class="pf.status"
             >
               <img v-if="pf.previewUrl" :src="pf.previewUrl" class="upload-thumb" alt="" />
-              <div v-else class="upload-thumb upload-thumb-vid">
-                {{ pf.mediaType === 'video' ? '🎬' : '🖼' }}
+              <div v-else class="upload-thumb upload-thumb-doc" :class="`type-${pf.mediaType}`">
+                <span class="upload-thumb-icon">{{ mediaIcon(pf.mediaType) }}</span>
+                <span class="upload-thumb-ext">{{ fileExtBadge(pf.name, pf.mediaType) }}</span>
               </div>
 
               <div class="upload-info">
@@ -702,19 +755,20 @@ function confirmDeleteActive() {
             :aria-label="t.chat.attachLabel"
             @click="triggerFilePicker"
           >
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="3" />
-              <circle cx="8.5" cy="8.5" r="1.5" />
-              <path d="m21 15-5-5L5 21" />
+            <!-- Universal Paperclip Attachment Icon (Files, PDF, Images, Videos) -->
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
           </button>
 
           <textarea
+            ref="textareaEl"
             v-model="draft"
             class="composer-input"
-            rows="4"
-            :placeholder="t.chat.inputPlaceholder"
+            rows="1"
+            :aria-label="t.chat.inputAriaLabel"
             :disabled="streaming.active"
+            @input="autoResizeTextarea"
             @keydown="onKeydown"
             @paste="onPaste"
           ></textarea>

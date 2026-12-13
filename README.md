@@ -43,7 +43,7 @@ Want a **GrokBot / OpenBot-style remote AI coding workspace** on your own domain
 
 - **Real-Time `stream-json` AGY Worker:** Streams tokens, live tool calls (`ACTIVE` → `DONE` with parameters, outputs, and duration), and thinking topic headings extracted live from `agy`'s session transcript.
 - **Interactive Execution Tree (`Show Details` / `Ctrl+O`):** Toggle compact vs. full tree view globally with `Ctrl+O` or per-message with `+` / `−` buttons directly inside chat.
-- **Multi-File Image & Video Analysis (Auto-Cleaned Temp Storage):** Upload multiple images and videos (drag & drop, picker, or clipboard paste) with real-time `0–100%` upload progress bars. Files are streamed to a temporary folder, passed to `agy` via `--add-dir`, and **automatically deleted from disk the moment `agy` finishes evaluating them** (plus a 60-minute orphan TTL sweeper).
+- **Multi-File Document, PDF, Image & Video Analysis (Auto-Cleaned Temp Storage):** Attach up to 20 files per message — images, videos, **PDFs**, Office documents (`DOCX`, `XLSX`, `PPTX`), text/Markdown, structured data (`CSV`, `JSON`, `YAML`, `XML`, `LOG`), and source code — with live `0–100%` upload progress bars. Files stream to a temporary folder, are passed to `agy` via `--add-dir`, and are **automatically deleted from disk the instant `agy` finishes evaluating them** (plus a 60-minute orphan TTL sweeper).
 - **Full Session Management & Dedicated Recent Chats Page:** Clean navigation sidebar links directly to a dedicated, searchable, filterable **Recent Chats** page (`/?view=chats`) with project filters, live running status cards, new-tab deep links (`/?chat=<id>`), and a built-in **Terminal AGY Sessions** importer tab (`--conversation <uuid>`).
 - **Clean Collapsible Settings Dropdown, Global Font Scaler (`A−` / `A+`) & Multi-Language UI (`EN` / `TR`):** Chat workspace, model, mode (`accept-edits`, `auto`, `plan`), detail-tree toggle (`Ctrl+O`), language switcher, inspector shortcut, and delete actions sit neatly inside a topbar dropdown menu — paired with a persistent `rem`-based font scaler and automatic browser language detection (opens in Turkish for Turkish browsers and English for all other languages, switchable anytime in Settings).
 - **`.gemini` Agent, Skills & Permissions Inspector:**
@@ -188,9 +188,9 @@ Copy [`.env.example`](.env.example) to `.env` (never commit `.env` to Git):
 
 ---
 
-## Multi-File Image & Video Inspection
+## Multi-File Document, PDF, Image & Video Inspection
 
-AGYBot supports uploading **up to 20 images and videos per message** (JPG, PNG, WEBP, GIF, HEIC, MP4, WEBM, MOV, MKV) via file picker, drag-and-drop, or clipboard paste (`Ctrl+V`):
+AGYBot supports uploading **up to 20 files per message** — images (`JPG`, `PNG`, `WEBP`, `GIF`, `HEIC`, `SVG`), videos (`MP4`, `WEBM`, `MOV`, `MKV`), **PDFs**, Office documents (`DOCX`, `XLSX`, `PPTX`), plain text/Markdown, structured data (`CSV`, `JSON`, `YAML`, `XML`, `LOG`), and source code files — via file picker, drag-and-drop, or clipboard paste (`Ctrl+V`):
 
 1. **Real-Time Upload Progress:** Uses `XMLHttpRequest` upload events to show per-file `0–100%` progress bars, uploaded MB / total MB, overall batch progress, and instant cancel (`✕`).
 2. **Streaming Temp Storage:** FastAPI streams files in `1 MB` chunks to `data/tmp_uploads/<id>/` (near-zero RAM overhead even on large videos) and grants `agy` access via `--add-dir`.
